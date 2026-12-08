@@ -347,12 +347,24 @@
     });
   }
 
-  function enterGameUI() {
-    $('start-screen').classList.add('hidden');
-    $('game-hud').classList.remove('hidden');
-    $('end-modal').classList.add('hidden');
+  function closeAllOverlays() {
     cancelBuildMode();
     closeInspector();
+    document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
+    const chatBar = $('net-chat-bar');
+    if (chatBar) chatBar.classList.add('hidden');
+  }
+
+  function returnToStartMenu() {
+    closeAllOverlays();
+    $('game-hud').classList.add('hidden');
+    $('start-screen').classList.remove('hidden');
+  }
+
+  function enterGameUI() {
+    closeAllOverlays();
+    $('start-screen').classList.add('hidden');
+    $('game-hud').classList.remove('hidden');
     // 重置速度按鈕為 x1
     document.querySelectorAll('.speed-btn').forEach((b) => b.classList.toggle('active', b.dataset.speed === '1'));
     updateHud();
@@ -1185,8 +1197,7 @@
         $('btn-continue-save').classList.remove('hidden');
       }
       window.FoxSim.setSpeed(0);
-      $('start-screen').classList.remove('hidden');
-      $('game-hud').classList.add('hidden');
+      returnToStartMenu();
     });
 
     $('btn-open-foxes').addEventListener('click', openFoxModal);
@@ -1214,9 +1225,8 @@
     });
 
     $('btn-end-restart').addEventListener('click', () => {
-      $('end-modal').classList.add('hidden');
-      $('game-hud').classList.add('hidden');
-      $('start-screen').classList.remove('hidden');
+      window.FoxSim.setSpeed(0);
+      returnToStartMenu();
     });
 
     // 視角輔助鍵：前後左右平移 + 旋轉 + 放大縮小 + 重設
