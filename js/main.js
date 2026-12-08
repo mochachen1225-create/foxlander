@@ -6,6 +6,7 @@
   let selectedGoalLevel = 0;
 
   let activeBuildType = null;
+  let activeAreaSize = 1;
   let inspectedEntity = null; // { kind: 'building'|'fox', id }
   let lastFrameTime = performance.now();
 
@@ -146,13 +147,43 @@
     }
   }
 
+  function renderOrchardSizePicker() {
+    const picker = $('orchard-size-picker');
+    if (activeBuildType !== 'orchard') {
+      picker.classList.add('hidden');
+      picker.innerHTML = '';
+      return;
+    }
+    picker.classList.remove('hidden');
+    picker.innerHTML = '';
+    const resEmoji = { wood: '🪵', stone: '🪨', iron: '⛓️', copper: '🟠', clay: '🧱' };
+    for (const sz of window.GAME_CONFIG.ORCHARD_SIZES) {
+      const cost = window.FoxSim.getScaledCost('orchard', sz.size);
+      const costTxt = Object.entries(cost)
+        .map(([k, v]) => `${resEmoji[k] || ''}${v}`)
+        .join('');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `orchard-size-btn${activeAreaSize === sz.size ? ' active' : ''}`;
+      btn.textContent = `${sz.label} (${costTxt})`;
+      btn.addEventListener('click', () => {
+        activeAreaSize = sz.size;
+        renderOrchardSizePicker();
+        window.Scene3D.setPlacementGhost('orchard', activeAreaSize);
+      });
+      picker.appendChild(btn);
+    }
+  }
+
   function toggleBuildMode(type) {
     if (activeBuildType === type) {
       cancelBuildMode();
       return;
     }
     const def = window.GAME_CONFIG.BUILDINGS[type];
-    if (!window.FoxSim.canAfford(def.cost)) {
+    activeAreaSize = 1;
+    const cost = window.FoxSim.getScaledCost(type, activeAreaSize);
+    if (!window.FoxSim.canAfford(cost)) {
       showToast(`物資不足，無法建造「${def.name}」`);
       return;
     }
@@ -161,32 +192,47 @@
     document.querySelectorAll('.build-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.type === type);
     });
-    const extra = def.requireNear === 'water' ? '（需蓋在海邊或河邊）' : '';
+    const extra =
+      def.requireNear === 'water'
+        ? '（需蓋在海邊或河邊）'
+        : def.gatherRadius
+        ? `（藍圈為採集範圍，半徑 ${def.gatherRadius} 格）`
+        : def.scalableArea
+        ? '（可切換範圍大小，物資依範圍計算）'
+        : '';
     $('build-banner-text').textContent = `放置「${def.icon} ${def.name}」${extra} — 點擊綠格建造，右鍵或 ESC 取消`;
     $('build-banner').classList.remove('hidden');
-    window.Scene3D.setPlacementGhost(type);
+    renderOrchardSizePicker();
+    window.Scene3D.setPlacementGhost(type, activeAreaSize);
   }
 
   function cancelBuildMode() {
     activeBuildType = null;
+    activeAreaSize = 1;
     document.querySelectorAll('.build-btn').forEach((b) => b.classList.remove('active'));
     $('build-banner').classList.add('hidden');
+    $('orchard-size-picker').classList.add('hidden');
     window.Scene3D.setPlacementGhost(null);
   }
 
   function handleTileHover(tile) {
     if (!activeBuildType) return;
-    const valid = window.FoxSim.canPlaceBuilding(activeBuildType, tile);
+    const valid = window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize);
     window.Scene3D.updatePlacementGhost(tile, valid);
   }
 
   function handleTileClick(tile) {
     if (!activeBuildType) return;
-    if (!window.FoxSim.canPlaceBuilding(activeBuildType, tile)) {
-      showToast('這裡不能建造（請選平坦空地，漁屋需靠水邊）');
+    const cost = window.FoxSim.getScaledCost(activeBuildType, activeAreaSize);
+    if (!window.FoxSim.canAfford(cost)) {
+      showToast('物資不足，無法建造目前圈選的範圍！');
       return;
     }
-    const built = window.FoxSim.placeBuilding(activeBuildType, tile);
+    if (!window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize)) {
+      showToast('這裡不能建造（請選足夠大的平坦空地，漁屋需靠水邊）');
+      return;
+    }
+    const built = window.FoxSim.placeBuilding(activeBuildType, tile, { areaSize: activeAreaSize });
     if (built) {
       cancelBuildMode();
       openInspector({ kind: 'building', id: built.id });
@@ -215,6 +261,7 @@
   function closeInspector() {
     inspectedEntity = null;
     $('inspector-panel').classList.add('hidden');
+    if (!activeBuildType) window.Scene3D.hideRangeIndicator();
   }
 
   function refreshInspector() {
@@ -239,6 +286,12 @@
 
       let html = `<p style="margin-top:0;color:#6d5440">${def.desc}</p>`;
 
+      if (def.gatherRadius) {
+        window.Scene3D.showRangeIndicator(b.wx, b.wz, b.height, def.gatherRadius, 0x3b9eff);
+      } else {
+        window.Scene3D.hideRangeIndicator();
+      }
+
       if (b.status === 'building' || b.status === 'demolishing') {
         const pct = Math.round((b.progress || 0) * 100);
         const label = b.status === 'building' ? '🏗️ 建造進度' : '🧨 拆除進度';
@@ -254,6 +307,47 @@
       } else if (b.type === 'warehouse') {
         const cap = def.storageByLevel[b.level];
         html += `<div class="info-row"><span>提供儲存容量</span><strong>+${cap}</strong></div>`;
+      } else if (b.type === 'mine') {
+        const inRange = window.FoxSim.countResourcesInRadius(b.wx, b.wz, 'ore', def.gatherRadius);
+        html += `<div class="range-badge">📍 已標示採集範圍（半徑 ${def.gatherRadius} 格）｜範圍內剩餘礦脈：<strong>${inRange}</strong> 處</div>`;
+      } else if (b.type === 'farm') {
+        const seeds = st.discoveredSeeds && st.discoveredSeeds.length ? st.discoveredSeeds : ['strawberry'];
+        const curCrop = b.farmCropId || seeds[0];
+        const stageList = window.GAME_CONFIG.FARM_STAGES;
+        const curStageIdx = Math.max(0, stageList.findIndex((s) => s.id === (b.farmStage || 'get_seed')));
+        const meta = window.FoxSim.getPlantMeta(curCrop);
+        const seasonNames = { spring: '🌸 春天', summer: '☀️ 夏天', autumn: '🍁 秋天', winter: '❄️ 冬天' };
+        const needSeason = meta ? seasonNames[meta.seasonId] : '🌸 春天';
+
+        html += `<label style="font-size:12px;font-weight:700;color:#6d5440">種植果實（島上已發現種子）</label>`;
+        html += `<select id="ins-farm-crop" class="crop-select">`;
+        for (const sid of seeds) {
+          const m = window.FoxSim.getPlantMeta(sid);
+          if (!m) continue;
+          html += `<option value="${sid}" ${sid === curCrop ? 'selected' : ''}>${m.plant.name}（${seasonNames[m.seasonId]}生長）</option>`;
+        }
+        html += `</select>`;
+        html += `<div class="info-row"><span>適合生長季節</span><strong>${needSeason}</strong></div>`;
+        html += `<div class="farm-steps">`;
+        stageList.forEach((sg, idx) => {
+          const cls = idx < curStageIdx ? 'done' : idx === curStageIdx ? 'active' : '';
+          html += `<span class="farm-step ${cls}">${sg.label}</span>`;
+        });
+        html += `</div>`;
+      } else if (b.type === 'orchard') {
+        const sz = b.areaSize || 1;
+        html += `<div class="info-row"><span>果園範圍</span><strong>${sz}×${sz}（佔地 ${sz * sz} 格）</strong></div>`;
+        html += `<label style="font-size:12px;font-weight:700;color:#6d5440">果園種植樹種（果樹／茶）</label>`;
+        html += `<select id="ins-orchard-crop" class="crop-select">`;
+        for (const c of window.GAME_CONFIG.ORCHARD_CROPS) {
+          html += `<option value="${c.id}" ${(b.orchardCrop || 'auto') === c.id ? 'selected' : ''}>${c.name}</option>`;
+        }
+        html += `</select>`;
+      } else if (b.type === 'windmill') {
+        html += `<div class="info-row"><span>功能</span><strong>磨麵粉（食物種類＋幸福值 +4）</strong></div>`;
+      } else if (def.happinessBonus) {
+        const extraNote = def.requiresWorkerForHappy ? '（需派狐狸煮飯）' : '（自動生效）';
+        html += `<div class="info-row"><span>每日幸福值加成</span><strong>+${def.happinessBonus}${extraNote}</strong></div>`;
       }
 
       const maxW = window.FoxSim.getMaxWorkersFor(b);
@@ -314,11 +408,15 @@
       const upBtn = $('ins-upgrade');
       const delBtn = $('ins-demolish');
       const cancelDelBtn = $('ins-cancel-demolish');
+      const farmSel = $('ins-farm-crop');
+      const orchardSel = $('ins-orchard-crop');
       if (minusBtn) minusBtn.onclick = () => window.FoxSim.unassignWorker(b.id);
       if (plusBtn) plusBtn.onclick = () => window.FoxSim.assignWorker(b.id);
       if (upBtn) upBtn.onclick = () => window.FoxSim.upgradeBuilding(b.id);
       if (delBtn) delBtn.onclick = () => window.FoxSim.startDemolishBuilding(b.id);
       if (cancelDelBtn) cancelDelBtn.onclick = () => window.FoxSim.cancelDemolishBuilding(b.id);
+      if (farmSel) farmSel.onchange = (e) => window.FoxSim.setFarmCrop(b.id, e.target.value);
+      if (orchardSel) orchardSel.onchange = (e) => window.FoxSim.setOrchardCrop(b.id, e.target.value);
     } else if (inspectedEntity.kind === 'fox') {
       const f = st.foxes.find((x) => x.id === inspectedEntity.id);
       if (!f) {
@@ -351,7 +449,10 @@
     pill.style.background = season.pillBg;
     pill.style.color = season.pillColor;
 
-    $('hud-day').textContent = `第 ${st.day} 天`;
+    const daysPerYear = window.GAME_CONFIG.DAYS_PER_YEAR || 120;
+    const yearNum = Math.floor((st.day - 1) / daysPerYear) + 1;
+    const dayInYear = ((st.day - 1) % daysPerYear) + 1;
+    $('hud-day').textContent = `第 ${yearNum} 年 · ${dayInYear}/${daysPerYear} 天`;
     const goalBadge = $('hud-goal');
     if (st.mode === 'goal' && st.targetDays) {
       goalBadge.classList.remove('hidden');
@@ -361,6 +462,7 @@
     }
 
     $('res-food').textContent = st.resources.food;
+    $('res-flour').textContent = st.resources.flour || 0;
     $('res-wood').textContent = st.resources.wood;
     $('res-stone').textContent = st.resources.stone;
     $('res-iron').textContent = st.resources.iron;

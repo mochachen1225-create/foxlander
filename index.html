@@ -49,16 +49,16 @@
       <div id="goal-options" class="setup-box hidden">
         <div class="level-list" id="goal-level-list">
           <button type="button" class="level-card active" data-level="0">
-            <div class="level-top"><strong>關卡 1：微風試煉島</strong><span class="tag-easy">生存 15 天</span></div>
-            <div class="level-desc">物資充裕的小島，熟悉採集、蓋屋與迎來第一隻小狐狸。</div>
+            <div class="level-top"><strong>關卡 1：微風試煉島</strong><span class="tag-easy">生存 30 天</span></div>
+            <div class="level-desc">物資充裕的小島，度過完整春天（30 天），熟悉採集、果園與蓋屋。</div>
           </button>
           <button type="button" class="level-card" data-level="1">
-            <div class="level-top"><strong>關卡 2：四季拓荒島</strong><span class="tag-normal">生存 30 天</span></div>
-            <div class="level-desc">經歷完整春夏秋冬！冬天農田會結霜，需要倉庫存糧與漁屋。</div>
+            <div class="level-top"><strong>關卡 2：四季拓荒島</strong><span class="tag-normal">生存 60 天</span></div>
+            <div class="level-desc">橫跨春夏兩季！體驗農田五階段種植、風車磨麵粉與廚房料理。</div>
           </button>
           <button type="button" class="level-card" data-level="2">
-            <div class="level-top"><strong>關卡 3：極寒孤島</strong><span class="tag-hard">生存 50 天</span></div>
-            <div class="level-desc">物資緊繃的大島，考驗資源配置、礦洞開發與世代交替。</div>
+            <div class="level-top"><strong>關卡 3：全年孤島王國</strong><span class="tag-hard">生存 120 天</span></div>
+            <div class="level-desc">完整撐過一年 120 天四季輪替！考驗冬日存糧、採礦範圍與幸福設施配置。</div>
           </button>
         </div>
       </div>
@@ -82,6 +82,7 @@
 
       <div class="hud-group resources-bar">
         <div class="res-item" title="食物（狐狸每天都要吃飯）"><span>🍎</span><strong id="res-food">0</strong></div>
+        <div class="res-item" title="麵粉（風車研磨，增加食物種類並提升幸福值）"><span>🌾</span><strong id="res-flour">0</strong></div>
         <div class="res-item" title="木材（伐木場採集）"><span>🪵</span><strong id="res-wood">0</strong></div>
         <div class="res-item" title="石頭（採礦洞採集）"><span>🪨</span><strong id="res-stone">0</strong></div>
         <div class="res-item" title="鐵礦（採礦洞採集）"><span>⛓️</span><strong id="res-iron">0</strong></div>
@@ -104,9 +105,11 @@
       <div class="hud-group controls-bar">
         <div class="speed-group">
           <button type="button" class="speed-btn" data-speed="0" title="暫停">⏸</button>
-          <button type="button" class="speed-btn active" data-speed="1" title="正常速度">1x</button>
+          <button type="button" class="speed-btn active" data-speed="1" title="1倍速">1x</button>
           <button type="button" class="speed-btn" data-speed="2" title="2倍速">2x</button>
-          <button type="button" class="speed-btn" data-speed="3" title="3倍速">3x</button>
+          <button type="button" class="speed-btn" data-speed="4" title="4倍速">4x</button>
+          <button type="button" class="speed-btn" data-speed="8" title="8倍速">8x</button>
+          <button type="button" class="speed-btn" data-speed="16" title="16倍速">16x</button>
         </div>
         <button id="btn-open-ach" class="icon-btn" type="button" title="成就">🏆</button>
         <button id="btn-save" class="icon-btn" type="button" title="存檔">💾</button>
@@ -117,6 +120,7 @@
     <!-- 放置模式提示條 -->
     <div id="build-banner" class="build-banner hidden">
       <span id="build-banner-text">點擊島嶼平地放置建築（右鍵或按 ESC 取消）</span>
+      <div id="orchard-size-picker" class="orchard-size-picker hidden"></div>
       <button id="btn-cancel-build" type="button">取消</button>
     </div>
 

@@ -1,8 +1,9 @@
 // Foxylinders 遊戲核心設定檔
 window.GAME_CONFIG = {
-  SAVE_KEY: 'foxylinders_save_v1',
-  DAYS_PER_SEASON: 7,
-  SECONDS_PER_DAY: 14, // 正常速度 1x 下 14 秒為一天
+  SAVE_KEY: 'foxylinders_save_v2',
+  DAYS_PER_YEAR: 120,
+  DAYS_PER_SEASON: 30, // 一年 120 天，分四部分過四季（每季 30 天）
+  SECONDS_PER_DAY: 10, // 1x 速度下 10 秒為一天，搭配 2x/4x/8x/16x 倍速
 
   SEASONS: [
     {
@@ -90,17 +91,17 @@ window.GAME_CONFIG = {
   DIFFICULTIES: {
     easy: {
       label: '簡單',
-      startResources: { food: 48, wood: 42, stone: 20, iron: 6, copper: 6, clay: 14 },
+      startResources: { food: 55, flour: 4, wood: 48, stone: 24, iron: 6, copper: 6, clay: 16 },
       winterHungerMult: 1.1
     },
     normal: {
       label: '普通',
-      startResources: { food: 32, wood: 28, stone: 12, iron: 2, copper: 2, clay: 8 },
+      startResources: { food: 38, flour: 0, wood: 34, stone: 14, iron: 2, copper: 2, clay: 10 },
       winterHungerMult: 1.35
     },
     hard: {
       label: '困難',
-      startResources: { food: 22, wood: 20, stone: 6, iron: 0, copper: 0, clay: 4 },
+      startResources: { food: 26, flour: 0, wood: 24, stone: 8, iron: 0, copper: 0, clay: 6 },
       winterHungerMult: 1.6
     }
   },
@@ -115,24 +116,49 @@ window.GAME_CONFIG = {
     {
       id: 0,
       name: '微風試煉島',
-      targetDays: 15,
+      targetDays: 30,
       difficulty: 'easy',
       size: 'small'
     },
     {
       id: 1,
       name: '四季拓荒島',
-      targetDays: 30,
+      targetDays: 60,
       difficulty: 'normal',
       size: 'medium'
     },
     {
       id: 2,
-      name: '極寒孤島',
-      targetDays: 50,
+      name: '全年孤島王國',
+      targetDays: 120,
       difficulty: 'hard',
       size: 'large'
     }
+  ],
+
+  // 果園可選範圍大小（依圈選範圍決定物資消耗與產量）
+  ORCHARD_SIZES: [
+    { size: 1, label: '1×1 小果園', costMult: 1, yieldMult: 1.0, maxWorkers: 1 },
+    { size: 2, label: '2×2 中果園', costMult: 2.5, yieldMult: 2.2, maxWorkers: 2 },
+    { size: 3, label: '3×3 大果園', costMult: 4.5, yieldMult: 3.6, maxWorkers: 3 }
+  ],
+
+  // 果園可種植的四季果樹與茶樹
+  ORCHARD_CROPS: [
+    { id: 'auto', name: '🌈 依四季自動生長', season: null, color: 0xffb3c6 },
+    { id: 'cherry_tree', name: '🍒 春櫻果樹（春）', season: 'spring', color: 0xff8fab },
+    { id: 'peach_tree', name: '🍑 蜜桃果樹（夏）', season: 'summer', color: 0xff9f68 },
+    { id: 'tea_bush', name: '🍵 高山茶樹（秋）', season: 'autumn', color: 0x52b788 },
+    { id: 'winter_citrus', name: '🍊 冬橘果樹（冬）', season: 'winter', color: 0xf4a261 }
+  ],
+
+  // 農田種植五階段
+  FARM_STAGES: [
+    { id: 'get_seed', label: '① 取種子' },
+    { id: 'planting', label: '② 種下' },
+    { id: 'waiting_season', label: '③ 到達季節' },
+    { id: 'growing', label: '④ 生長中' },
+    { id: 'harvesting', label: '⑤ 採摘' }
   ],
 
   // 四季專屬果子與植物（隨季節生長變化）
@@ -210,11 +236,12 @@ window.GAME_CONFIG = {
       id: 'mine',
       name: '採礦洞',
       icon: '⛏️',
-      desc: '挖掘礦脈獲取石頭、鐵礦與銅礦，自然礦產會隨採集消耗完。',
+      desc: '挖掘採集範圍內的礦脈與石材（石頭、鐵礦、銅礦），放置與點選時會標示採集範圍。',
       cost: { wood: 10, stone: 4 },
       buildTime: 10,
       demolishTime: 6,
       maxWorkers: 3,
+      gatherRadius: 5.5,
       resourceType: 'ore',
       produces: 'ore',
       yieldPerTrip: 3,
@@ -252,14 +279,43 @@ window.GAME_CONFIG = {
       id: 'farm',
       name: '狐狸農田',
       icon: '🌾',
-      desc: '穩定種植糧食（夏天豐收，但冬天會結霜停產，請提前存糧！）。',
+      desc: '依島上已發現的果實種植，完整經歷「取種子 → 種下 → 到達季節 → 生長 → 採摘」流程！',
       cost: { wood: 10, clay: 4 },
       buildTime: 8,
       demolishTime: 4,
       maxWorkers: 3,
       resourceType: null,
       produces: 'food',
-      yieldPerTrip: 6,
+      yieldPerTrip: 8,
+      requireNear: null
+    },
+    orchard: {
+      id: 'orchard',
+      name: '四季果園',
+      icon: '🌳',
+      desc: '可圈選範圍（1×1／2×2／3×3），依範圍消耗物資並種植四季果樹與高山茶樹！',
+      cost: { wood: 8, clay: 2 },
+      buildTime: 7,
+      demolishTime: 5,
+      maxWorkers: 2,
+      scalableArea: true,
+      resourceType: null,
+      produces: 'food',
+      yieldPerTrip: 5,
+      requireNear: null
+    },
+    windmill: {
+      id: 'windmill',
+      name: '磨粉風車',
+      icon: '🌬️',
+      desc: '將糧食磨成香甜麵粉，增加食物種類並提升全島狐狸幸福值！',
+      cost: { wood: 14, stone: 8, clay: 4 },
+      buildTime: 10,
+      demolishTime: 6,
+      maxWorkers: 2,
+      resourceType: null,
+      produces: 'flour',
+      yieldPerTrip: 4,
       requireNear: null
     },
     fishing: {
@@ -276,6 +332,46 @@ window.GAME_CONFIG = {
       yieldPerTrip: 5,
       requireNear: 'water'
     },
+    kitchen: {
+      id: 'kitchen',
+      name: '狐狸廚房',
+      icon: '🍳',
+      desc: '★ 幸福設施：分派狐狸去煮飯與烘焙麵粉，做出熱騰騰料理大幅提升幸福值！',
+      cost: { wood: 12, stone: 6, clay: 4 },
+      buildTime: 8,
+      demolishTime: 5,
+      maxWorkers: 2,
+      happinessBonus: 6,
+      requiresWorkerForHappy: true,
+      resourceType: null,
+      produces: 'food',
+      yieldPerTrip: 4,
+      requireNear: null
+    },
+    swing: {
+      id: 'swing',
+      name: '盪鞦韆',
+      icon: '🛝',
+      desc: '★ 玩樂設施：可愛木頭盪鞦韆，讓大小狐狸玩耍放鬆、提升全島幸福值！',
+      cost: { wood: 10, stone: 2 },
+      buildTime: 5,
+      demolishTime: 3,
+      maxWorkers: 0,
+      happinessBonus: 5,
+      requireNear: null
+    },
+    garden: {
+      id: 'garden',
+      name: '觀賞花亭',
+      icon: '🏮',
+      desc: '★ 觀賞設施：石燈與四季花草小亭，美化孤島並持續提升全島幸福值！',
+      cost: { wood: 8, stone: 8, clay: 4 },
+      buildTime: 6,
+      demolishTime: 3,
+      maxWorkers: 0,
+      happinessBonus: 4,
+      requireNear: null
+    },
     campfire: {
       id: 'campfire',
       name: '溫暖營火',
@@ -285,16 +381,17 @@ window.GAME_CONFIG = {
       buildTime: 5,
       demolishTime: 3,
       maxWorkers: 0,
+      happinessBonus: 4,
       requireNear: null
     }
   },
 
-  // 狐狸四個生命階段（完全照筆記）
+  // 狐狸四個生命階段（配合一年 120 天）
   LIFE_STAGES: {
-    child: { id: 'child', label: '孩童', minAge: 0, maxAge: 5, workRate: 0, canBreed: false, scale: 0.62 },
-    teen: { id: 'teen', label: '青少年', minAge: 5, maxAge: 10, workRate: 0.5, canBreed: false, scale: 0.82 },
-    adult: { id: 'adult', label: '成年', minAge: 10, maxAge: 34, workRate: 1.0, canBreed: true, scale: 1.0 },
-    elder: { id: 'elder', label: '老年', minAge: 34, maxAge: 99, workRate: 0, canBreed: false, scale: 0.94 }
+    child: { id: 'child', label: '孩童', minAge: 0, maxAge: 15, workRate: 0, canBreed: false, scale: 0.62 },
+    teen: { id: 'teen', label: '青少年', minAge: 15, maxAge: 30, workRate: 0.5, canBreed: false, scale: 0.82 },
+    adult: { id: 'adult', label: '成年', minAge: 30, maxAge: 110, workRate: 1.0, canBreed: true, scale: 1.0 },
+    elder: { id: 'elder', label: '老年', minAge: 110, maxAge: 260, workRate: 0, canBreed: false, scale: 0.94 }
   },
 
   FOX_NAMES_M: ['阿橘', '栗子', '小楓', '木木', '豆豆', '松果', '阿朗', '焦糖', '暖陽', '毛球', '風鈴', '橡果'],

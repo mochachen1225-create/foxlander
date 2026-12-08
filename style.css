@@ -836,3 +836,69 @@ html, body {
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* v1.2 新增：果園範圍選擇、農田五階段進度、採礦範圍提示 */
+.orchard-size-picker {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: 6px;
+}
+.orchard-size-btn {
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.orchard-size-btn.active {
+  background: #ffd166;
+  color: #3d2817;
+  border-color: #ffd166;
+}
+.farm-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0 10px;
+}
+.farm-step {
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #ede0cc;
+  color: #7c624d;
+  font-weight: 600;
+}
+.farm-step.active {
+  background: #e46f2c;
+  color: #fff;
+}
+.farm-step.done {
+  background: #cde6c5;
+  color: #2f6b29;
+}
+.crop-select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid #d7c0a3;
+  background: #fffaf0;
+  color: #4a3525;
+  font-weight: 600;
+  font-size: 13px;
+  margin: 4px 0 10px;
+}
+.range-badge {
+  background: #e3f2fd;
+  color: #1967a3;
+  border: 1px solid #b8dbf7;
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 6px 0 10px;
+}

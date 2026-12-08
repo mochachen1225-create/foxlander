@@ -4,6 +4,9 @@ window.Scene3D = (function () {
   let dirLight, hemiLight, ambientLight;
   let oceanMesh, terrainMesh, islandGroup, buildGridGroup, resourceGroup, buildingGroup, foxGroup, particleSystem;
   let ghostMesh = null;
+  let rangeIndicator = null;
+  let ghostBuildingType = null;
+  let ghostAreaSize = 1;
   let currentIsland = null;
 
   const foliageMeshes = []; // { mesh, colorIndex }
@@ -11,6 +14,8 @@ window.Scene3D = (function () {
   const buildingMeshes = new Map(); // buildingId -> Group
   const foxMeshes = new Map(); // foxId -> Group
   const campfireLights = [];
+  const windmillBlades = [];
+  const swingSeats = [];
 
   const camState = {
     yaw: Math.PI * 0.25,
@@ -141,6 +146,9 @@ window.Scene3D = (function () {
     buildingMeshes.clear();
     foxMeshes.clear();
     campfireLights.length = 0;
+    windmillBlades.length = 0;
+    swingSeats.length = 0;
+    hideRangeIndicator();
     setPlacementGhost(null);
   }
 
@@ -448,11 +456,12 @@ window.Scene3D = (function () {
     return grp;
   }
 
-  function createBuildingVisual(type, level) {
+  function createBuildingVisual(type, level, extra) {
     const grp = new THREE.Group();
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x9c6c42, roughness: 0.85, flatShading: true });
     const creamMat = new THREE.MeshStandardMaterial({ color: 0xf4e8d1, roughness: 0.85, flatShading: true });
     const roofOrange = new THREE.MeshStandardMaterial({ color: 0xc95a34, roughness: 0.78, flatShading: true });
+    const roofMat = roofOrange;
     const roofBlue = new THREE.MeshStandardMaterial({ color: 0x4f7f9e, roughness: 0.78, flatShading: true });
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8e8b84, roughness: 0.9, flatShading: true });
     const darkWood = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.9, flatShading: true });
@@ -556,17 +565,193 @@ window.Scene3D = (function () {
       roof.castShadow = true;
       grp.add(hut, roof);
     } else if (type === 'farm') {
+      const stage = (extra && extra.farmStage) || 'growing';
       const plot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.9), new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.95 }));
       plot.position.y = 0.04;
       plot.receiveShadow = true;
       grp.add(plot);
-      const cropMat = new THREE.MeshStandardMaterial({ color: 0xe6b843, roughness: 0.8, flatShading: true });
-      for (let ix = -1; ix <= 1; ix++) {
-        for (let iz = -1; iz <= 1; iz++) {
-          const stalk = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 5), cropMat);
-          stalk.position.set(ix * 0.24, 0.18, iz * 0.24);
-          grp.add(stalk);
+
+      if (stage !== 'get_seed') {
+        const isSmall = stage === 'planting' || stage === 'waiting_season';
+        const isRipe = stage === 'harvesting';
+        const cropColor = isSmall ? 0x7cb855 : isRipe ? 0xf27d16 : 0x5ca844;
+        const cropMat = new THREE.MeshStandardMaterial({ color: cropColor, roughness: 0.8, flatShading: true });
+        const h = isSmall ? 0.1 : isRipe ? 0.3 : 0.22;
+        for (let ix = -1; ix <= 1; ix++) {
+          for (let iz = -1; iz <= 1; iz++) {
+            const stalk = new THREE.Mesh(new THREE.ConeGeometry(isSmall ? 0.05 : 0.085, h, 5), cropMat);
+            stalk.position.set(ix * 0.24, 0.08 + h * 0.5, iz * 0.24);
+            grp.add(stalk);
+          }
         }
+      }
+    } else if (type === 'orchard') {
+      const areaSize = (extra && extra.areaSize) || 1;
+      const span = areaSize * 0.94;
+      const soil = new THREE.Mesh(
+        new THREE.BoxGeometry(span, 0.08, span),
+        new THREE.MeshStandardMaterial({ color: 0x7a6544, roughness: 0.95 })
+      );
+      soil.position.y = 0.04;
+      soil.receiveShadow = true;
+      grp.add(soil);
+
+      // 圍籬邊框（依圈選範圍縮放）
+      const half = span / 2 - 0.04;
+      const railGeoX = new THREE.BoxGeometry(span, 0.05, 0.05);
+      const railGeoZ = new THREE.BoxGeometry(0.05, 0.05, span);
+      for (const s of [-1, 1]) {
+        const rx = new THREE.Mesh(railGeoX, darkWood);
+        rx.position.set(0, 0.16, s * half);
+        const rz = new THREE.Mesh(railGeoZ, darkWood);
+        rz.position.set(s * half, 0.16, 0);
+        grp.add(rx, rz);
+      }
+
+      const cropId = (extra && extra.orchardCrop) || 'auto';
+      const cropCfg = window.GAME_CONFIG.ORCHARD_CROPS.find((c) => c.id === cropId);
+      const seasonColors = [0xff8fab, 0xff9f68, 0x52b788, 0xf4a261];
+      const fruitCol = cropId === 'auto' ? seasonColors[currentSeasonIdx % 4] : (cropCfg ? cropCfg.color : 0xff8fab);
+      const isTea = cropId === 'tea_bush' || (cropId === 'auto' && currentSeasonIdx === 2);
+      const leafMat = new THREE.MeshStandardMaterial({ color: isTea ? 0x43a047 : 0x5da84a, roughness: 0.82, flatShading: true });
+      const fruitMat = new THREE.MeshStandardMaterial({ color: fruitCol, roughness: 0.65, flatShading: true });
+
+      const count = areaSize === 1 ? 2 : areaSize === 2 ? 3 : 4;
+      const step = (span - 0.34) / Math.max(1, count - 1);
+      const start = -(span - 0.34) / 2;
+      for (let ix = 0; ix < count; ix++) {
+        for (let iz = 0; iz < count; iz++) {
+          const px = count === 1 ? 0 : start + ix * step;
+          const pz = count === 1 ? 0 : start + iz * step;
+          if (isTea) {
+            const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), leafMat);
+            bush.scale.set(1.1, 0.72, 1.1);
+            bush.position.set(px, 0.16, pz);
+            bush.castShadow = true;
+            grp.add(bush);
+          } else {
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.24, 5), darkWood);
+            trunk.position.set(px, 0.18, pz);
+            const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), leafMat);
+            crown.position.set(px, 0.38, pz);
+            crown.castShadow = true;
+            const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.055, 5, 5), fruitMat);
+            fruit.position.set(px + 0.08, 0.36, pz + 0.08);
+            grp.add(trunk, crown, fruit);
+          }
+        }
+      }
+    } else if (type === 'windmill') {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.38, 7), stoneMat);
+      base.position.y = 0.19;
+      base.castShadow = true;
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 0.62, 7), creamMat);
+      tower.position.y = 0.68;
+      tower.castShadow = true;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.28, 7), roofMat);
+      cap.position.y = 1.12;
+      cap.castShadow = true;
+      grp.add(base, tower, cap);
+
+      const hub = new THREE.Group();
+      hub.position.set(0, 0.88, 0.26);
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 6), darkWood);
+      axle.rotation.x = Math.PI / 2;
+      hub.add(axle);
+      const sailMat = new THREE.MeshStandardMaterial({ color: 0xfbf3e0, roughness: 0.75 });
+      for (let i = 0; i < 4; i++) {
+        const arm = new THREE.Group();
+        arm.rotation.z = (i * Math.PI) / 2;
+        const spar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.56, 0.03), darkWood);
+        spar.position.y = 0.28;
+        const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.4, 0.02), sailMat);
+        cloth.position.set(0.09, 0.34, 0.01);
+        arm.add(spar, cloth);
+        hub.add(arm);
+      }
+      grp.add(hub);
+      if (!extra || !extra.isGhost) {
+        windmillBlades.push(hub);
+      }
+    } else if (type === 'kitchen') {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.46, 0.66), creamMat);
+      base.position.y = 0.23;
+      base.castShadow = true;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.34, 4), roofMat);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.y = 0.62;
+      roof.castShadow = true;
+      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.14), stoneMat);
+      chimney.position.set(0.22, 0.68, -0.15);
+      const pot = new THREE.Mesh(new THREE.SphereGeometry(0.12, 7, 6), new THREE.MeshStandardMaterial({ color: 0x3b3532, roughness: 0.5 }));
+      pot.position.set(-0.24, 0.14, 0.36);
+      const fire = new THREE.Mesh(
+        new THREE.ConeGeometry(0.08, 0.16, 5),
+        new THREE.MeshStandardMaterial({ color: 0xff8f2b, emissive: 0xff5a1f, emissiveIntensity: 0.85 })
+      );
+      fire.position.set(-0.24, 0.08, 0.36);
+      grp.add(base, roof, chimney, pot, fire);
+    } else if (type === 'swing') {
+      // 可愛木頭盪鞦韆
+      const postGeo = new THREE.BoxGeometry(0.06, 0.68, 0.06);
+      for (const sx of [-0.3, 0.3]) {
+        const p1 = new THREE.Mesh(postGeo, darkWood);
+        p1.position.set(sx, 0.32, -0.1);
+        p1.rotation.x = 0.22;
+        p1.castShadow = true;
+        const p2 = new THREE.Mesh(postGeo, darkWood);
+        p2.position.set(sx, 0.32, 0.1);
+        p2.rotation.x = -0.22;
+        p2.castShadow = true;
+        grp.add(p1, p2);
+      }
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.07, 0.07), darkWood);
+      topBar.position.y = 0.64;
+      topBar.castShadow = true;
+      grp.add(topBar);
+
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 0.62, 0);
+      const ropeGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.42, 4);
+      const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd9c39e });
+      const rL = new THREE.Mesh(ropeGeo, ropeMat);
+      rL.position.set(-0.14, -0.21, 0);
+      const rR = new THREE.Mesh(ropeGeo, ropeMat);
+      rR.position.set(0.14, -0.21, 0);
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.14), woodMat);
+      seat.position.set(0, -0.42, 0);
+      seat.castShadow = true;
+      pivot.add(rL, rR, seat);
+      grp.add(pivot);
+      if (!extra || !extra.isGhost) {
+        swingSeats.push(pivot);
+      }
+    } else if (type === 'garden') {
+      // 觀賞花亭（石燈＋四季花圃）
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.5, 0.08, 8), stoneMat);
+      pad.position.y = 0.04;
+      pad.receiveShadow = true;
+      grp.add(pad);
+      const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.34, 6), stoneMat);
+      lanternBase.position.set(0, 0.24, 0);
+      const lanternGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.14, 0.14),
+        new THREE.MeshStandardMaterial({ color: 0xfff0b3, emissive: 0xffc857, emissiveIntensity: 0.7 })
+      );
+      lanternGlow.position.set(0, 0.46, 0);
+      const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.14, 6), stoneMat);
+      lanternCap.position.set(0, 0.58, 0);
+      grp.add(lanternBase, lanternGlow, lanternCap);
+
+      const flowerColors = [0xff8fab, 0xffd166, 0xa8dadc, 0xf28482];
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const fl = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.09, 0),
+          new THREE.MeshStandardMaterial({ color: flowerColors[i % flowerColors.length], flatShading: true })
+        );
+        fl.position.set(Math.cos(ang) * 0.3, 0.14, Math.sin(ang) * 0.3);
+        grp.add(fl);
       }
     } else if (type === 'fishing') {
       const deck = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.1, 0.82), woodMat);
@@ -610,7 +795,7 @@ window.Scene3D = (function () {
     const mesh =
       b.status === 'building' || b.status === 'demolishing'
         ? createConstructionVisual(b.status, b.progress || 0)
-        : createBuildingVisual(b.type, b.level || 1);
+        : createBuildingVisual(b.type, b.level || 1, b);
 
     mesh.position.set(b.wx, b.height, b.wz);
     mesh.traverse((child) => {
@@ -781,16 +966,59 @@ window.Scene3D = (function () {
     }
   }
 
-  function setPlacementGhost(buildingType) {
+  function showRangeIndicator(wx, wz, y, radius, colorHex) {
+    hideRangeIndicator();
+    if (!radius || radius <= 0) return;
+    const grp = new THREE.Group();
+    const fillGeo = new THREE.CircleGeometry(radius, 48);
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: colorHex || 0x4ea8de,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const fill = new THREE.Mesh(fillGeo, fillMat);
+    fill.rotation.x = -Math.PI / 2;
+
+    const ringGeo = new THREE.RingGeometry(radius - 0.14, radius, 48);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: colorHex || 0x2b82c9,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.01;
+
+    grp.add(fill, ring);
+    grp.position.set(wx, (y || 0.6) + 0.12, wz);
+    rangeIndicator = grp;
+    scene.add(rangeIndicator);
+  }
+
+  function hideRangeIndicator() {
+    if (rangeIndicator) {
+      scene.remove(rangeIndicator);
+      rangeIndicator = null;
+    }
+  }
+
+  function setPlacementGhost(buildingType, areaSize) {
     if (ghostMesh) {
       scene.remove(ghostMesh);
       ghostMesh = null;
     }
+    ghostBuildingType = buildingType || null;
+    ghostAreaSize = areaSize || 1;
+    hideRangeIndicator();
     buildGridGroup.visible = !!buildingType;
     if (!buildingType) return;
 
     refreshBuildGridColors(buildingType);
-    ghostMesh = createBuildingVisual(buildingType, 1);
+    ghostMesh = createBuildingVisual(buildingType, 1, { areaSize: ghostAreaSize, isGhost: true });
     ghostMesh.traverse((c) => {
       if (c.isMesh) {
         c.material = c.material.clone();
@@ -806,10 +1034,23 @@ window.Scene3D = (function () {
     if (!ghostMesh) return;
     if (!tile) {
       ghostMesh.visible = false;
+      hideRangeIndicator();
       return;
     }
     ghostMesh.visible = true;
-    ghostMesh.position.set(tile.wx, tile.height + 0.02, tile.wz);
+    const def = ghostBuildingType ? window.GAME_CONFIG.BUILDINGS[ghostBuildingType] : null;
+    let gx = tile.wx;
+    let gz = tile.wz;
+    let gh = tile.height;
+    if (def && def.scalableArea && ghostAreaSize > 1 && window.FoxSim) {
+      const fp = window.FoxSim.getFootprintTiles(tile, ghostAreaSize);
+      if (fp && fp.length) {
+        gx = fp.reduce((s, t) => s + t.wx, 0) / fp.length;
+        gz = fp.reduce((s, t) => s + t.wz, 0) / fp.length;
+        gh = fp.reduce((s, t) => s + t.height, 0) / fp.length;
+      }
+    }
+    ghostMesh.position.set(gx, gh + 0.02, gz);
     const tint = isValid ? 0x62d96b : 0xf0544f;
     ghostMesh.traverse((c) => {
       if (c.isMesh) {
@@ -817,6 +1058,12 @@ window.Scene3D = (function () {
         c.material.emissiveIntensity = 0.4;
       }
     });
+
+    if (def && def.gatherRadius) {
+      showRangeIndicator(gx, gz, gh, def.gatherRadius, isValid ? 0x3b9eff : 0xf0544f);
+    } else {
+      hideRangeIndicator();
+    }
   }
 
   function updateCameraTransform() {
@@ -950,6 +1197,14 @@ window.Scene3D = (function () {
       cf.flame.scale.y = 0.9 + Math.sin(clockTime * 14) * 0.16;
     }
 
+    for (const blade of windmillBlades) {
+      blade.rotation.z -= dt * 1.45;
+    }
+
+    for (let i = 0; i < swingSeats.length; i++) {
+      swingSeats[i].rotation.x = Math.sin(clockTime * 2.2 + i) * 0.34;
+    }
+
     if (particleSystem) {
       const pos = particleSystem.geometry.attributes.position.array;
       const fallSpeed = currentSeasonIdx === 3 ? 1.5 : 0.7;
@@ -979,6 +1234,8 @@ window.Scene3D = (function () {
     applySeason,
     setPlacementGhost,
     updatePlacementGhost,
+    showRangeIndicator,
+    hideRangeIndicator,
     rotateCamera,
     zoomCamera,
     resetCamera,
