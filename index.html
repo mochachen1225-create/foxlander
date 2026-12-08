@@ -16,12 +16,13 @@
     <div class="start-card">
       <div class="brand-badge">🦊 3D 四季孤島求生模擬</div>
       <h1 class="game-title">Foxylinders</h1>
-      <p class="game-subtitle">帶領一群小狐狸在隨機孤島上採集、建村、繁衍，撐過春夏秋冬！</p>
+      <p class="game-subtitle">從零建築荒島起步！設採集範圍、架橋過河、蓋屋建醫院，撐過春夏秋冬！</p>
 
       <!-- 模式切換 -->
       <div class="mode-tabs" role="tablist">
         <button class="mode-tab active" data-mode="endless" type="button">∞ 無限模式</button>
         <button class="mode-tab" data-mode="goal" type="button">🏆 目標模式</button>
+        <button class="mode-tab" data-mode="two_player" type="button">👥 雙人玩</button>
       </div>
 
       <!-- 無限模式設定 -->
@@ -42,25 +43,40 @@
             <button type="button" class="pill" data-val="large">大島</button>
           </div>
         </div>
-        <p class="hint-text">無限制時間與目標，全員死亡即結束，可隨時存檔並挑戰全成就。</p>
+        <p class="hint-text">開局島上無建築，全員死亡即結束，可隨時存檔並挑戰全成就。</p>
       </div>
 
-      <!-- 目標模式設定 -->
+      <!-- 目標模式設定（30 / 60 / 120 天） -->
       <div id="goal-options" class="setup-box hidden">
         <div class="level-list" id="goal-level-list">
           <button type="button" class="level-card active" data-level="0">
             <div class="level-top"><strong>關卡 1：微風試煉島</strong><span class="tag-easy">生存 30 天</span></div>
-            <div class="level-desc">物資充裕的小島，度過完整春天（30 天），熟悉採集、果園與蓋屋。</div>
+            <div class="level-desc">物資充裕的小島，度過完整春天（30 天），體驗零建築開局、果樹採集與架橋。</div>
           </button>
           <button type="button" class="level-card" data-level="1">
             <div class="level-top"><strong>關卡 2：四季拓荒島</strong><span class="tag-normal">生存 60 天</span></div>
-            <div class="level-desc">橫跨春夏兩季！體驗農田五階段種植、風車磨麵粉與廚房料理。</div>
+            <div class="level-desc">橫跨春夏兩季（60 天）！打造磚房與診所、農田五階段種植與風車廚房。</div>
           </button>
           <button type="button" class="level-card" data-level="2">
             <div class="level-top"><strong>關卡 3：全年孤島王國</strong><span class="tag-hard">生存 120 天</span></div>
-            <div class="level-desc">完整撐過一年 120 天四季輪替！考驗冬日存糧、採礦範圍與幸福設施配置。</div>
+            <div class="level-desc">完整撐過一年 120 天四季輪替！考驗石鐵大宅、孤島醫院、跨河拓荒與冬日存糧。</div>
           </button>
         </div>
+      </div>
+
+      <!-- 雙人模式設定（2P） -->
+      <div id="two-player-options" class="setup-box hidden">
+        <div class="level-list" id="two-player-list">
+          <button type="button" class="level-card active" data-sub="coop">
+            <div class="level-top"><strong>🤝 雙人合作拓荒</strong><span class="tag-easy">共享物資</span></div>
+            <div class="level-desc">P1（橘狐隊）與 P2（藍狐隊）同島合作，分工採集、蓋房、架橋與建醫院！</div>
+          </button>
+          <button type="button" class="level-card" data-sub="versus">
+            <div class="level-top"><strong>⚔️ 雙人領地競賽</strong><span class="tag-hard">30 天計分</span></div>
+            <div class="level-desc">P1 與 P2 各自管理獨立物資與小隊，30 天後比拚人口、建築與幸福總分！</div>
+          </button>
+        </div>
+        <p class="hint-text">操作提示：點擊頂部 P1/P2 或按 <strong>Tab</strong> 鍵切換操作玩家；WASD 與方向鍵皆可移動視角。</p>
       </div>
 
       <div class="start-actions">
@@ -77,11 +93,17 @@
       <div class="hud-group brand-mini">
         <span class="season-pill" id="hud-season">🌸 春天</span>
         <span class="day-text" id="hud-day">第 1 天</span>
-        <span class="goal-badge hidden" id="hud-goal">目標：15 天</span>
+        <span class="goal-badge hidden" id="hud-goal">目標：30 天</span>
+      </div>
+
+      <!-- 雙人模式玩家切換列 -->
+      <div class="hud-group two-player-bar hidden" id="two-player-bar">
+        <button type="button" class="p-switch-btn p1 active" id="btn-p1" title="切換為 P1 橘狐隊（或按 Tab）">🦊 P1 <span id="p1-score"></span></button>
+        <button type="button" class="p-switch-btn p2" id="btn-p2" title="切換為 P2 藍狐隊（或按 Tab）">🦊 P2 <span id="p2-score"></span></button>
       </div>
 
       <div class="hud-group resources-bar">
-        <div class="res-item" title="食物（狐狸每天都要吃飯）"><span>🍎</span><strong id="res-food">0</strong></div>
+        <div class="res-item" title="食物（果樹、果叢、農田、果園、漁屋獲得）"><span>🍎</span><strong id="res-food">0</strong></div>
         <div class="res-item" title="麵粉（風車研磨，增加食物種類並提升幸福值）"><span>🌾</span><strong id="res-flour">0</strong></div>
         <div class="res-item" title="木材（伐木場採集）"><span>🪵</span><strong id="res-wood">0</strong></div>
         <div class="res-item" title="石頭（採礦洞採集）"><span>🪨</span><strong id="res-stone">0</strong></div>
@@ -89,13 +111,13 @@
         <div class="res-item" title="銅礦（採礦洞採集）"><span>🟠</span><strong id="res-copper">0</strong></div>
         <div class="res-item" title="黏土（黏土場採集）"><span>🧱</span><strong id="res-clay">0</strong></div>
         <div class="res-item storage-item" title="倉庫總儲存容量（建造或升級倉庫可增加）">
-          <span>📦</span><strong id="res-storage">0/120</strong>
+          <span>📦</span><strong id="res-storage">0/160</strong>
         </div>
       </div>
 
       <div class="hud-group colony-bar">
-        <button id="btn-open-foxes" class="stat-btn" type="button" title="查看所有狐狸名單">
-          🦊 <strong id="hud-pop">5</strong>/<span id="hud-housing">6</span>
+        <button id="btn-open-foxes" class="stat-btn" type="button" title="查看所有狐狸名單（人口 / 房屋床位上限）">
+          🦊 <strong id="hud-pop">5</strong>/<span id="hud-housing">0</span>
         </button>
         <div class="stat-pill" title="全島平均幸福度（幸福度高＋吃飽會延長壽命）">
           😊 <strong id="hud-happy">80%</strong>
@@ -105,11 +127,11 @@
       <div class="hud-group controls-bar">
         <div class="speed-group">
           <button type="button" class="speed-btn" data-speed="0" title="暫停">⏸</button>
-          <button type="button" class="speed-btn active" data-speed="1" title="1倍速">1x</button>
-          <button type="button" class="speed-btn" data-speed="2" title="2倍速">2x</button>
-          <button type="button" class="speed-btn" data-speed="4" title="4倍速">4x</button>
-          <button type="button" class="speed-btn" data-speed="8" title="8倍速">8x</button>
-          <button type="button" class="speed-btn" data-speed="16" title="16倍速">16x</button>
+          <button type="button" class="speed-btn active" data-speed="1" title="1倍速">x1</button>
+          <button type="button" class="speed-btn" data-speed="2" title="2倍速">x2</button>
+          <button type="button" class="speed-btn" data-speed="4" title="4倍速">x4</button>
+          <button type="button" class="speed-btn" data-speed="8" title="8倍速">x8</button>
+          <button type="button" class="speed-btn" data-speed="16" title="16倍速">x16</button>
         </div>
         <button id="btn-open-ach" class="icon-btn" type="button" title="成就">🏆</button>
         <button id="btn-save" class="icon-btn" type="button" title="存檔">💾</button>
@@ -117,7 +139,7 @@
       </div>
     </header>
 
-    <!-- 放置模式提示條 -->
+    <!-- 放置模式 / 採集範圍設定提示條 -->
     <div id="build-banner" class="build-banner hidden">
       <span id="build-banner-text">點擊島嶼平地放置建築（右鍵或按 ESC 取消）</span>
       <div id="orchard-size-picker" class="orchard-size-picker hidden"></div>
@@ -136,13 +158,23 @@
       <div id="inspector-body" class="panel-body"></div>
     </aside>
 
-    <!-- 鏡頭輔助按鈕（方便筆電觸控板操作） -->
-    <div class="camera-controls">
-      <button id="cam-rot-l" type="button" title="向左旋轉視角">⟲</button>
-      <button id="cam-rot-r" type="button" title="向右旋轉視角">⟳</button>
-      <button id="cam-zoom-in" type="button" title="放大">＋</button>
-      <button id="cam-zoom-out" type="button" title="縮小">－</button>
-      <button id="cam-reset" type="button" title="重設視角">🎯</button>
+    <!-- 視角控制鍵（放大、縮小、前後左右移動、旋轉與重設） -->
+    <div class="camera-controls" title="也可用 WASD / 方向鍵移動視角，滾輪放大縮小">
+      <div class="cam-dpad">
+        <button id="cam-pan-f" type="button" title="視角往前移 (W / ↑)">▲</button>
+        <div class="cam-dpad-mid">
+          <button id="cam-pan-l" type="button" title="視角往左移 (A / ←)">◀</button>
+          <button id="cam-reset" type="button" title="重設視角">🎯</button>
+          <button id="cam-pan-r" type="button" title="視角往右移 (D / →)">▶</button>
+        </div>
+        <button id="cam-pan-b" type="button" title="視角往後移 (S / ↓)">▼</button>
+      </div>
+      <div class="cam-zoom-row">
+        <button id="cam-rot-l" type="button" title="向左旋轉視角 (Q)">⟲</button>
+        <button id="cam-rot-r" type="button" title="向右旋轉視角 (E)">⟳</button>
+        <button id="cam-zoom-in" type="button" title="放大視角 (+)">＋</button>
+        <button id="cam-zoom-out" type="button" title="縮小視角 (-)">－</button>
+      </div>
     </div>
 
     <!-- 底部建造列 -->
@@ -158,7 +190,7 @@
         <h3>🦊 孤島狐狸名冊</h3>
         <button class="close-x" data-close-modal="fox-modal" type="button">✕</button>
       </div>
-      <div class="modal-sub">孩童不工作但會吃飯｜青少年工作量 50%｜成年 100% 且住房子可生小狐狸｜老年不工作但會吃飯</div>
+      <div class="modal-sub">孩童不工作｜青少年 50%｜成年 100%｜老年不工作｜未進房會露宿外面，蓋診所／醫院可防止病死</div>
       <div id="fox-list-body" class="fox-list-grid"></div>
     </div>
   </div>
@@ -174,7 +206,7 @@
     </div>
   </div>
 
-  <!-- 結局彈窗（勝利 / 全員死亡） -->
+  <!-- 結局彈窗（勝利 / 全員死亡 / 雙人結算） -->
   <div id="end-modal" class="modal-backdrop hidden">
     <div class="modal-card end-card">
       <div id="end-icon" class="end-icon">🏆</div>

@@ -1,15 +1,18 @@
-// Foxylinders UI 互動與主迴圈
+// Foxylinders UI 互動與主迴圈 (v1.3.0)
 (function () {
   let selectedMode = 'endless';
   let selectedDiff = 'normal';
   let selectedSize = 'medium';
   let selectedGoalLevel = 0;
+  let selectedTwoPlayerSub = 'coop';
 
   let activeBuildType = null;
   let activeAreaSize = 1;
+  let rezoneBuildingId = null; // 正在重新設定採集範圍中心的建築 ID
   let inspectedEntity = null; // { kind: 'building'|'fox', id }
   let lastFrameTime = performance.now();
 
+  const keysHeld = new Set();
   const $ = (id) => document.getElementById(id);
 
   function init() {
@@ -19,7 +22,6 @@
       onEntityClick: handleEntityClick
     });
 
-    // 背景先生成一座預覽孤島，讓開局畫面超漂亮！
     const previewIsland = window.IslandGenerator.generate('medium', 202612);
     window.Scene3D.buildIsland(previewIsland);
 
@@ -45,14 +47,31 @@
     requestAnimationFrame(loop);
   }
 
+  function processCameraKeys(dt) {
+    if (!window.FoxSim.getState()) return;
+    const panSpeed = 12 * dt;
+    let fwd = 0;
+    let right = 0;
+    if (keysHeld.has('KeyW') || keysHeld.has('ArrowUp')) fwd += panSpeed;
+    if (keysHeld.has('KeyS') || keysHeld.has('ArrowDown')) fwd -= panSpeed;
+    if (keysHeld.has('KeyD') || keysHeld.has('ArrowRight')) right += panSpeed;
+    if (keysHeld.has('KeyA') || keysHeld.has('ArrowLeft')) right -= panSpeed;
+    if (fwd !== 0 || right !== 0) window.Scene3D.panCamera(fwd, right);
+
+    if (keysHeld.has('KeyQ')) window.Scene3D.rotateCamera(-1.4 * dt);
+    if (keysHeld.has('KeyE')) window.Scene3D.rotateCamera(1.4 * dt);
+    if (keysHeld.has('Equal') || keysHeld.has('NumpadAdd')) window.Scene3D.zoomCamera(-14 * dt);
+    if (keysHeld.has('Minus') || keysHeld.has('NumpadSubtract')) window.Scene3D.zoomCamera(14 * dt);
+  }
+
   function loop(now) {
     const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
     lastFrameTime = now;
 
     if (window.FoxSim.getState()) {
+      processCameraKeys(dt);
       window.FoxSim.tick(dt);
     } else {
-      // 主選單時緩慢旋轉孤島展示
       window.Scene3D.rotateCamera(dt * 0.14);
     }
 
@@ -68,6 +87,7 @@
         selectedMode = btn.dataset.mode;
         $('endless-options').classList.toggle('hidden', selectedMode !== 'endless');
         $('goal-options').classList.toggle('hidden', selectedMode !== 'goal');
+        $('two-player-options').classList.toggle('hidden', selectedMode !== 'two_player');
       });
     });
 
@@ -95,13 +115,22 @@
       });
     });
 
+    $('two-player-list').querySelectorAll('.level-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        $('two-player-list').querySelectorAll('.level-card').forEach((c) => c.classList.remove('active'));
+        card.classList.add('active');
+        selectedTwoPlayerSub = card.dataset.sub;
+      });
+    });
+
     $('btn-start-new').addEventListener('click', () => {
       $('event-log').innerHTML = '';
       window.FoxSim.newGame({
         mode: selectedMode,
         difficulty: selectedDiff,
-        sizeKey: selectedSize,
-        levelIdx: selectedGoalLevel
+        sizeKey: selectedMode === 'two_player' ? 'large' : selectedSize,
+        levelIdx: selectedGoalLevel,
+        twoPlayerSub: selectedTwoPlayerSub
       });
       enterGameUI();
     });
@@ -120,6 +149,8 @@
     $('end-modal').classList.add('hidden');
     cancelBuildMode();
     closeInspector();
+    // 重置速度按鈕為 x1
+    document.querySelectorAll('.speed-btn').forEach((b) => b.classList.toggle('active', b.dataset.speed === '1'));
     updateHud();
   }
 
@@ -182,6 +213,7 @@
     }
     const def = window.GAME_CONFIG.BUILDINGS[type];
     activeAreaSize = 1;
+    rezoneBuildingId = null;
     const cost = window.FoxSim.getScaledCost(type, activeAreaSize);
     if (!window.FoxSim.canAfford(cost)) {
       showToast(`物資不足，無法建造「${def.name}」`);
@@ -193,10 +225,12 @@
       b.classList.toggle('active', b.dataset.type === type);
     });
     const extra =
-      def.requireNear === 'water'
+      def.placeOn === 'river'
+        ? '（請點擊河道綠色格架設過河木橋）'
+        : def.requireNear === 'water'
         ? '（需蓋在海邊或河邊）'
         : def.gatherRadius
-        ? `（藍圈為採集範圍，半徑 ${def.gatherRadius} 格）`
+        ? `（圓圈為採集範圍，蓋好後可隨時移動範圍位置與大小）`
         : def.scalableArea
         ? '（可切換範圍大小，物資依範圍計算）'
         : '';
@@ -206,22 +240,60 @@
     window.Scene3D.setPlacementGhost(type, activeAreaSize);
   }
 
+  function startRezoneMode(buildingId) {
+    const st = window.FoxSim.getState();
+    const b = st && st.buildings.find((x) => x.id === buildingId);
+    if (!b) return;
+    const def = window.GAME_CONFIG.BUILDINGS[b.type];
+    activeBuildType = null;
+    rezoneBuildingId = buildingId;
+    document.querySelectorAll('.build-btn').forEach((btn) => btn.classList.remove('active'));
+    $('orchard-size-picker').classList.add('hidden');
+    $('build-banner-text').textContent = `🎯 點擊島上任意位置，為「${def.icon} ${def.name}」設定新的採集範圍中心（右鍵或 ESC 取消）`;
+    $('build-banner').classList.remove('hidden');
+    window.Scene3D.setPlacementGhost(null);
+  }
+
   function cancelBuildMode() {
     activeBuildType = null;
     activeAreaSize = 1;
+    rezoneBuildingId = null;
     document.querySelectorAll('.build-btn').forEach((b) => b.classList.remove('active'));
     $('build-banner').classList.add('hidden');
     $('orchard-size-picker').classList.add('hidden');
     window.Scene3D.setPlacementGhost(null);
+    if (inspectedEntity && inspectedEntity.kind === 'building') {
+      refreshInspector();
+    } else {
+      window.Scene3D.hideRangeIndicator();
+    }
   }
 
   function handleTileHover(tile) {
+    if (rezoneBuildingId && tile) {
+      const st = window.FoxSim.getState();
+      const b = st && st.buildings.find((x) => x.id === rezoneBuildingId);
+      if (b) {
+        const def = window.GAME_CONFIG.BUILDINGS[b.type];
+        window.Scene3D.showRangeIndicator(tile.wx, tile.wz, tile.height, b.gatherRadius || def.gatherRadius, def.gatherColor || 0x3b9eff);
+      }
+      return;
+    }
     if (!activeBuildType) return;
     const valid = window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize);
     window.Scene3D.updatePlacementGhost(tile, valid);
   }
 
   function handleTileClick(tile) {
+    if (rezoneBuildingId && tile) {
+      const targetId = rezoneBuildingId;
+      window.FoxSim.setGatherZone(targetId, tile.wx, tile.wz);
+      rezoneBuildingId = null;
+      $('build-banner').classList.add('hidden');
+      showToast('🎯 已更新採集範圍位置！狐狸只會採集這塊範圍內的物品。');
+      openInspector({ kind: 'building', id: targetId });
+      return;
+    }
     if (!activeBuildType) return;
     const cost = window.FoxSim.getScaledCost(activeBuildType, activeAreaSize);
     if (!window.FoxSim.canAfford(cost)) {
@@ -229,7 +301,12 @@
       return;
     }
     if (!window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize)) {
-      showToast('這裡不能建造（請選足夠大的平坦空地，漁屋需靠水邊）');
+      const def = window.GAME_CONFIG.BUILDINGS[activeBuildType];
+      showToast(
+        def.placeOn === 'river'
+          ? '木橋必須架設在河道格子上！'
+          : '這裡不能建造（請選平坦空地，避開懸崖與河流；漁屋需靠水邊）'
+      );
       return;
     }
     const built = window.FoxSim.placeBuilding(activeBuildType, tile, { areaSize: activeAreaSize });
@@ -240,7 +317,7 @@
   }
 
   function handleEntityClick(ud) {
-    if (activeBuildType) return false;
+    if (activeBuildType || rezoneBuildingId) return false;
     if (ud.kind === 'building') {
       openInspector({ kind: 'building', id: ud.buildingId });
       return true;
@@ -261,7 +338,7 @@
   function closeInspector() {
     inspectedEntity = null;
     $('inspector-panel').classList.add('hidden');
-    if (!activeBuildType) window.Scene3D.hideRangeIndicator();
+    if (!activeBuildType && !rezoneBuildingId) window.Scene3D.hideRangeIndicator();
   }
 
   function refreshInspector() {
@@ -281,14 +358,20 @@
           ? '（施工中）'
           : b.status === 'demolishing'
           ? '（拆除中）'
-          : ` Lv.${b.level}`;
-      $('inspector-title').textContent = `${def.icon} ${def.name}${statusBadge}`;
+          : def.upgradeCosts
+          ? ` Lv.${b.level}`
+          : '';
+      const pBadge = window.FoxSim.isTwoPlayer() ? `[P${b.owner || 1}] ` : '';
+      $('inspector-title').textContent = `${pBadge}${def.icon} ${def.name}${statusBadge}`;
 
       let html = `<p style="margin-top:0;color:#6d5440">${def.desc}</p>`;
 
-      if (def.gatherRadius) {
-        window.Scene3D.showRangeIndicator(b.wx, b.wz, b.height, def.gatherRadius, 0x3b9eff);
-      } else {
+      if (def.gatherRadius && !rezoneBuildingId) {
+        const zcx = typeof b.gatherCenterX === 'number' ? b.gatherCenterX : b.wx;
+        const zcz = typeof b.gatherCenterZ === 'number' ? b.gatherCenterZ : b.wz;
+        const zRad = b.gatherRadius || def.gatherRadius;
+        window.Scene3D.showRangeIndicator(zcx, zcz, b.height, zRad, def.gatherColor || 0x3b9eff);
+      } else if (!rezoneBuildingId) {
         window.Scene3D.hideRangeIndicator();
       }
 
@@ -301,15 +384,47 @@
           <div class="bar-wrap"><div class="bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
           <div style="font-size:11px;color:#7a614e;margin-bottom:8px">需要指派狐狸到現場動工，人越多越快完成！</div>
         `;
-      } else if (b.type === 'house') {
+      } else if (def.isHouse) {
         const cap = def.housingByLevel[b.level];
-        html += `<div class="info-row"><span>可居住狐狸數</span><strong>${cap} 隻</strong></div>`;
+        html += `<div class="info-row"><span>可入住狐狸數</span><strong>${cap} 隻</strong></div>`;
       } else if (b.type === 'warehouse') {
         const cap = def.storageByLevel[b.level];
         html += `<div class="info-row"><span>提供儲存容量</span><strong>+${cap}</strong></div>`;
-      } else if (b.type === 'mine') {
-        const inRange = window.FoxSim.countResourcesInRadius(b.wx, b.wz, 'ore', def.gatherRadius);
-        html += `<div class="range-badge">📍 已標示採集範圍（半徑 ${def.gatherRadius} 格）｜範圍內剩餘礦脈：<strong>${inRange}</strong> 處</div>`;
+      } else if (b.type === 'bridge') {
+        html += `<div class="info-row"><span>通行狀態</span><strong>✅ 已打通河道，狐狸可安全過河</strong></div>`;
+      } else if (b.type === 'clinic' || b.type === 'hospital') {
+        const workers = window.FoxSim.getWorkersOf(b.id).length;
+        html += `
+          <div class="info-row"><span>防病保護力</span><strong>${workers > 0 ? Math.round(def.sickProtect * 100) + '%' : '需指派醫護狐狸'}</strong></div>
+          <div class="info-row"><span>每日治療回血</span><strong>${workers > 0 ? '+' + Math.round(def.healPower * (0.6 + workers * 0.4)) + ' 健康度' : '未值班'}</strong></div>
+        `;
+      } else if (def.gatherRadius) {
+        const zcx = typeof b.gatherCenterX === 'number' ? b.gatherCenterX : b.wx;
+        const zcz = typeof b.gatherCenterZ === 'number' ? b.gatherCenterZ : b.wz;
+        const zRad = b.gatherRadius || def.gatherRadius;
+        const types = def.resourceTypes || [def.resourceType];
+        const inRange = window.FoxSim.countResourcesInRadius(zcx, zcz, types, zRad);
+        const targetLabel =
+          b.type === 'forager'
+            ? '果樹與果叢'
+            : b.type === 'lumber'
+            ? '樹木'
+            : b.type === 'mine'
+            ? '礦脈'
+            : '黏土堆';
+        html += `
+          <div class="zone-box">
+            <div style="font-size:12px;font-weight:700;color:#24527a">📍 採集範圍（半徑 ${zRad} 格）</div>
+            <div style="font-size:12px;color:#4a6b8a;margin-top:2px">範圍內可採集${targetLabel}：<strong>${inRange}</strong> 處（僅採集此區內）</div>
+            <div class="zone-radius-row">
+              ${window.GAME_CONFIG.GATHER_RADIUS_OPTIONS.map(
+                (opt) =>
+                  `<button type="button" class="zone-rad-btn${Math.abs(zRad - opt.radius) < 0.1 ? ' active' : ''}" data-rad="${opt.radius}">${opt.label}</button>`
+              ).join('')}
+            </div>
+            <button type="button" id="ins-rezone" class="zone-move-btn">🎯 重新設定採集範圍位置</button>
+          </div>
+        `;
       } else if (b.type === 'farm') {
         const seeds = st.discoveredSeeds && st.discoveredSeeds.length ? st.discoveredSeeds : ['strawberry'];
         const curCrop = b.farmCropId || seeds[0];
@@ -353,12 +468,14 @@
       const maxW = window.FoxSim.getMaxWorkersFor(b);
       if (maxW > 0) {
         const workers = window.FoxSim.getWorkersOf(b.id);
-        const idleCount = window.FoxSim.getIdleWorkableFoxes().length;
+        const idleCount = window.FoxSim.getIdleWorkableFoxes(window.FoxSim.isTwoPlayer() ? b.owner : null).length;
         const roleLabel =
           b.status === 'building'
             ? '指派施工狐狸'
             : b.status === 'demolishing'
             ? '指派拆除狐狸'
+            : b.type === 'clinic' || b.type === 'hospital'
+            ? '指派醫護狐狸'
             : '指派工作狐狸';
         html += `
           <div class="worker-assign">
@@ -375,18 +492,16 @@
         `;
       }
 
-      // 完工狀態下才顯示升級按鈕
       if (b.status === 'active' && def.upgradeCosts && b.level < 3) {
         const nextCost = def.upgradeCosts[b.level + 1];
-        const canUp = window.FoxSim.canAfford(nextCost);
+        const canUp = window.FoxSim.canAfford(nextCost, b.owner);
         const resEmoji = { wood: '🪵', stone: '🪨', iron: '⛓️', copper: '🟠', clay: '🧱' };
         const costText = Object.entries(nextCost)
           .map(([k, v]) => `${resEmoji[k]}${v}`)
           .join(' ');
-        const bonusText =
-          b.type === 'house'
-            ? `可住人數 ${def.housingByLevel[b.level]} → ${def.housingByLevel[b.level + 1]} 隻`
-            : `儲存容量 ${def.storageByLevel[b.level]} → ${def.storageByLevel[b.level + 1]}`;
+        const bonusText = def.isHouse
+          ? `可住人數 ${def.housingByLevel[b.level]} → ${def.housingByLevel[b.level + 1]} 隻`
+          : `儲存容量 ${def.storageByLevel[b.level]} → ${def.storageByLevel[b.level + 1]}`;
         html += `
           <div class="upgrade-box">
             <div><strong>升級至 Lv.${b.level + 1}</strong>（${bonusText}）</div>
@@ -410,6 +525,7 @@
       const cancelDelBtn = $('ins-cancel-demolish');
       const farmSel = $('ins-farm-crop');
       const orchardSel = $('ins-orchard-crop');
+      const rezoneBtn = $('ins-rezone');
       if (minusBtn) minusBtn.onclick = () => window.FoxSim.unassignWorker(b.id);
       if (plusBtn) plusBtn.onclick = () => window.FoxSim.assignWorker(b.id);
       if (upBtn) upBtn.onclick = () => window.FoxSim.upgradeBuilding(b.id);
@@ -417,6 +533,13 @@
       if (cancelDelBtn) cancelDelBtn.onclick = () => window.FoxSim.cancelDemolishBuilding(b.id);
       if (farmSel) farmSel.onchange = (e) => window.FoxSim.setFarmCrop(b.id, e.target.value);
       if (orchardSel) orchardSel.onchange = (e) => window.FoxSim.setOrchardCrop(b.id, e.target.value);
+      if (rezoneBtn) rezoneBtn.onclick = () => startRezoneMode(b.id);
+
+      document.querySelectorAll('.zone-rad-btn').forEach((btn) => {
+        btn.onclick = () => {
+          window.FoxSim.setGatherZone(b.id, undefined, undefined, Number(btn.dataset.rad));
+        };
+      });
     } else if (inspectedEntity.kind === 'fox') {
       const f = st.foxes.find((x) => x.id === inspectedEntity.id);
       if (!f) {
@@ -426,8 +549,16 @@
       const stg = window.GAME_CONFIG.LIFE_STAGES[f.stage];
       const jobB = st.buildings.find((b) => b.id === f.jobBuildingId);
       const jobName = jobB ? window.GAME_CONFIG.BUILDINGS[jobB.type].name : stg.workRate === 0 ? '無法工作' : '待命中';
-      $('inspector-title').textContent = `🦊 ${f.name}（${f.gender === 'M' ? '♂ 公' : '♀ 母'}）`;
+      const pTag = window.FoxSim.isTwoPlayer() ? `[P${f.owner || 1}] ` : '';
+      const shelterTxt = f.hasShelter
+        ? '<span class="status-tag shelter">🏠 住房子</span>'
+        : '<span class="status-tag outdoor">⛺ 露宿外面</span>';
+      const sickTxt = f.isSick
+        ? '<span class="status-tag sick">🤒 生病中</span>'
+        : '<span class="status-tag shelter">💚 健康</span>';
+      $('inspector-title').textContent = `${pTag}🦊 ${f.name}（${f.gender === 'M' ? '♂ 公' : '♀ 母'}）`;
       $('inspector-body').innerHTML = `
+        <div style="margin-bottom:8px">${shelterTxt}${sickTxt}</div>
         <div class="info-row"><span>成長時期</span><strong>${stg.label}（${f.age} 天大）</strong></div>
         <div class="info-row"><span>工作能力</span><strong>${Math.round(stg.workRate * 100)}%</strong></div>
         <div class="info-row"><span>目前工作</span><strong>${jobName}</strong></div>
@@ -453,36 +584,61 @@
     const yearNum = Math.floor((st.day - 1) / daysPerYear) + 1;
     const dayInYear = ((st.day - 1) % daysPerYear) + 1;
     $('hud-day').textContent = `第 ${yearNum} 年 · ${dayInYear}/${daysPerYear} 天`;
+
     const goalBadge = $('hud-goal');
-    if (st.mode === 'goal' && st.targetDays) {
+    if (st.targetDays) {
       goalBadge.classList.remove('hidden');
       goalBadge.textContent = `目標：${st.targetDays} 天`;
     } else {
       goalBadge.classList.add('hidden');
     }
 
-    $('res-food').textContent = st.resources.food;
-    $('res-flour').textContent = st.resources.flour || 0;
-    $('res-wood').textContent = st.resources.wood;
-    $('res-stone').textContent = st.resources.stone;
-    $('res-iron').textContent = st.resources.iron;
-    $('res-copper').textContent = st.resources.copper;
-    $('res-clay').textContent = st.resources.clay;
+    // 雙人模式切換列
+    const tpBar = $('two-player-bar');
+    if (window.FoxSim.isTwoPlayer()) {
+      tpBar.classList.remove('hidden');
+      $('btn-p1').classList.toggle('active', st.activePlayer === 1);
+      $('btn-p2').classList.toggle('active', st.activePlayer === 2);
+      if (window.FoxSim.isTwoPlayerVersus()) {
+        $('p1-score').textContent = `(${window.FoxSim.getPlayerScore(1)}分)`;
+        $('p2-score').textContent = `(${window.FoxSim.getPlayerScore(2)}分)`;
+      } else {
+        $('p1-score').textContent = '';
+        $('p2-score').textContent = '';
+      }
+    } else {
+      tpBar.classList.add('hidden');
+    }
 
-    const stored = window.FoxSim.getTotalStored();
-    const cap = window.FoxSim.getStorageCapacity();
+    const rBucket = window.FoxSim.getResBucket(st.activePlayer);
+    $('res-food').textContent = rBucket.food;
+    $('res-flour').textContent = rBucket.flour || 0;
+    $('res-wood').textContent = rBucket.wood;
+    $('res-stone').textContent = rBucket.stone;
+    $('res-iron').textContent = rBucket.iron;
+    $('res-copper').textContent = rBucket.copper;
+    $('res-clay').textContent = rBucket.clay;
+
+    const stored = window.FoxSim.getTotalStored(st.activePlayer);
+    const cap = window.FoxSim.getStorageCapacity(st.activePlayer);
     const storEl = $('res-storage');
     storEl.textContent = `${stored}/${cap}`;
     storEl.classList.toggle('storage-full', stored >= cap);
 
-    $('hud-pop').textContent = st.foxes.length;
-    $('hud-housing').textContent = window.FoxSim.getHousingCapacity();
-    $('hud-happy').textContent = `${window.FoxSim.getAverageHappiness()}%`;
+    const teamPop = window.FoxSim.isTwoPlayerVersus()
+      ? st.foxes.filter((f) => f.owner === st.activePlayer).length
+      : st.foxes.length;
+    $('hud-pop').textContent = teamPop;
+    $('hud-housing').textContent = window.FoxSim.getHousingCapacity(window.FoxSim.isTwoPlayerVersus() ? st.activePlayer : null);
+    $('hud-happy').textContent = `${window.FoxSim.getAverageHappiness(window.FoxSim.isTwoPlayerVersus() ? st.activePlayer : null)}%`;
   }
 
   function bindHudControls() {
     $('btn-cancel-build').addEventListener('click', cancelBuildMode);
     $('btn-close-inspector').addEventListener('click', closeInspector);
+
+    $('btn-p1').addEventListener('click', () => window.FoxSim.setActivePlayer(1));
+    $('btn-p2').addEventListener('click', () => window.FoxSim.setActivePlayer(2));
 
     document.querySelectorAll('.speed-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -523,7 +679,11 @@
       $('start-screen').classList.remove('hidden');
     });
 
-    // 鏡頭輔助鍵
+    // 視角輔助鍵：前後左右平移 + 旋轉 + 放大縮小 + 重設
+    $('cam-pan-f').addEventListener('click', () => window.Scene3D.panCamera(2.5, 0));
+    $('cam-pan-b').addEventListener('click', () => window.Scene3D.panCamera(-2.5, 0));
+    $('cam-pan-l').addEventListener('click', () => window.Scene3D.panCamera(0, -2.5));
+    $('cam-pan-r').addEventListener('click', () => window.Scene3D.panCamera(0, 2.5));
     $('cam-rot-l').addEventListener('click', () => window.Scene3D.rotateCamera(-0.45));
     $('cam-rot-r').addEventListener('click', () => window.Scene3D.rotateCamera(0.45));
     $('cam-zoom-in').addEventListener('click', () => window.Scene3D.zoomCamera(-3.5));
@@ -531,10 +691,27 @@
     $('cam-reset').addEventListener('click', () => window.Scene3D.resetCamera());
 
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') cancelBuildMode();
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+      if (e.key === 'Escape') {
+        cancelBuildMode();
+        return;
+      }
+      if (e.key === 'Tab' && window.FoxSim.isTwoPlayer()) {
+        e.preventDefault();
+        const st = window.FoxSim.getState();
+        window.FoxSim.setActivePlayer(st.activePlayer === 1 ? 2 : 1);
+        showToast(`已切換操作玩家：P${window.FoxSim.getState().activePlayer}`);
+        return;
+      }
+      keysHeld.add(e.code);
     });
+    window.addEventListener('keyup', (e) => {
+      keysHeld.delete(e.code);
+    });
+    window.addEventListener('blur', () => keysHeld.clear());
+
     window.addEventListener('contextmenu', () => {
-      if (activeBuildType) cancelBuildMode();
+      if (activeBuildType || rezoneBuildingId) cancelBuildMode();
     });
   }
 
@@ -547,15 +724,21 @@
         const stg = window.GAME_CONFIG.LIFE_STAGES[f.stage];
         const jobB = st.buildings.find((b) => b.id === f.jobBuildingId);
         const jobTxt = jobB ? window.GAME_CONFIG.BUILDINGS[jobB.type].name : stg.workRate === 0 ? '不工作' : '空閒';
+        const pTag = window.FoxSim.isTwoPlayer() ? `[P${f.owner || 1}] ` : '';
+        const shelterTag = f.hasShelter
+          ? '<span class="status-tag shelter">🏠 有房</span>'
+          : '<span class="status-tag outdoor">⛺ 露宿</span>';
+        const sickTag = f.isSick ? '<span class="status-tag sick">🤒 生病</span>' : '';
         return `
           <div class="fox-card">
             <div class="fox-card-head">
-              <span>🦊 ${f.name} ${f.gender === 'M' ? '♂' : '♀'}</span>
+              <span>${pTag}🦊 ${f.name} ${f.gender === 'M' ? '♂' : '♀'}</span>
               <span>${stg.label}・${f.age}天</span>
             </div>
+            <div style="margin:4px 0">${shelterTag}${sickTag}</div>
             <div>工作：<strong>${jobTxt}</strong>（效率 ${Math.round(stg.workRate * 100)}%）</div>
-            <div>飽食 ${Math.round(f.hunger)}%</div>
-            <div class="bar-wrap"><div class="bar-fill" style="width:${f.hunger}%;background:#e48c2c"></div></div>
+            <div>健康 ${Math.round(f.health)}%｜飽食 ${Math.round(f.hunger)}%</div>
+            <div class="bar-wrap"><div class="bar-fill" style="width:${f.health}%;background:${f.isSick ? '#e63946' : '#4caf50'}"></div></div>
             <div>幸福 ${Math.round(f.happiness)}%</div>
             <div class="bar-wrap"><div class="bar-fill" style="width:${f.happiness}%;background:#5fa859"></div></div>
           </div>
@@ -584,11 +767,28 @@
   }
 
   function showEndModal(isWin, st) {
+    if (window.FoxSim.isTwoPlayerVersus() && isWin) {
+      const s1 = window.FoxSim.getPlayerScore(1);
+      const s2 = window.FoxSim.getPlayerScore(2);
+      const winner = s1 > s2 ? 'P1 橘狐隊 獲勝！' : s2 > s1 ? 'P2 藍狐隊 獲勝！' : '雙方平手！';
+      $('end-icon').textContent = '🏆';
+      $('end-title').textContent = `雙人競賽結算：${winner}`;
+      $('end-desc').textContent = `30 天拓荒競賽結束！`;
+      $('end-stats').innerHTML = `
+        🦊 P1 橘狐隊總分：<strong>${s1} 分</strong><br/>
+        🦊 P2 藍狐隊總分：<strong>${s2} 分</strong><br/>
+        誕生小狐狸：<strong>${st.stats.born} 隻</strong>｜解鎖成就：<strong>${st.achievements.length} 個</strong>
+      `;
+      $('btn-end-continue').classList.remove('hidden');
+      $('end-modal').classList.remove('hidden');
+      return;
+    }
+
     $('end-icon').textContent = isWin ? '🏆' : '🕯️';
     $('end-title').textContent = isWin ? '孤島生存挑戰成功！' : '狐狸家族全滅了…';
     $('end-desc').textContent = isWin
       ? `恭喜你在「${st.levelName}」帶領狐狸家族成功存活滿 ${st.targetDays} 天！`
-      : '島上的所有狐狸都已離開，下一次記得提早存糧並升級小屋！';
+      : '島上的所有狐狸都已離開，下一次記得提早蓋房子、診所並存糧！';
     $('end-stats').innerHTML = `
       生存天數：<strong>${st.day} 天</strong><br/>
       誕生小狐狸：<strong>${st.stats.born} 隻</strong>｜解鎖成就：<strong>${st.achievements.length} 個</strong><br/>

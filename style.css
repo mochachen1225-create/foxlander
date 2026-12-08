@@ -902,3 +902,148 @@ html, body {
   font-weight: 600;
   margin: 6px 0 10px;
 }
+
+/* ===== v1.3.0 新增：雙人切換列、視角前後左右移動 D-Pad 與採集範圍設定 ===== */
+.two-player-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.p-switch-btn {
+  border: 2px solid transparent;
+  border-radius: 10px;
+  padding: 5px 10px;
+  font-weight: 800;
+  font-size: 12px;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.85);
+  color: #4a3728;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.p-switch-btn.p1.active {
+  background: #f06529;
+  color: #fff;
+  border-color: #b83d0d;
+  box-shadow: 0 2px 8px rgba(240, 101, 41, 0.35);
+}
+
+.p-switch-btn.p2.active {
+  background: #2e90fa;
+  color: #fff;
+  border-color: #175cd3;
+  box-shadow: 0 2px 8px rgba(46, 144, 250, 0.35);
+}
+
+.camera-controls {
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.cam-dpad {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.cam-dpad-mid,
+.cam-zoom-row {
+  display: flex;
+  gap: 4px;
+}
+
+.cam-dpad button,
+.cam-zoom-row button {
+  width: 34px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid rgba(112, 82, 56, 0.25);
+  background: rgba(255, 250, 240, 0.92);
+  color: #4a3525;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(55, 36, 20, 0.14);
+}
+
+.cam-dpad button:hover,
+.cam-zoom-row button:hover {
+  background: #fff;
+  transform: translateY(-1px);
+}
+
+.zone-box {
+  background: rgba(59, 158, 255, 0.08);
+  border: 1px solid rgba(59, 158, 255, 0.28);
+  border-radius: 12px;
+  padding: 10px;
+  margin: 8px 0;
+}
+
+.zone-radius-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.zone-rad-btn {
+  flex: 1;
+  border: 1px solid rgba(59, 158, 255, 0.38);
+  background: #fff;
+  color: #2b5c8a;
+  border-radius: 8px;
+  padding: 5px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.zone-rad-btn.active {
+  background: #2b82c9;
+  color: #fff;
+  border-color: #2b82c9;
+}
+
+.zone-move-btn {
+  width: 100%;
+  margin-top: 8px;
+  border: none;
+  border-radius: 9px;
+  padding: 7px 10px;
+  background: #2b82c9;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.zone-move-btn:hover {
+  background: #226ba6;
+}
+
+.status-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  margin-left: 4px;
+}
+
+.status-tag.sick {
+  background: #fde2e4;
+  color: #b5172d;
+}
+
+.status-tag.outdoor {
+  background: #fff0d1;
+  color: #9e5b0b;
+}
+
+.status-tag.shelter {
+  background: #e3f5e6;
+  color: #2b6e3c;
+}

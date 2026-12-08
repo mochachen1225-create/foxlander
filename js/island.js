@@ -79,26 +79,26 @@ window.IslandGenerator = (function () {
         terrain = edgeDist < 1.35 ? 'sand' : 'grass';
       }
 
-      // 蜿蜒河川平滑下凹
+      // 蜿蜒河川平滑下凹（貫穿全島，需要蓋橋才能過河！）
       const rx = wx * cosR - wz * sinR;
       const rz = wx * sinR + wz * cosR;
       const riverDist = Math.abs(rz - riverOffset - Math.sin(rx * riverWaveFreq) * riverWaveAmp);
-      if (edgeDist > 0.2 && Math.hypot(wx, wz) > 1.9 && riverDist < 1.35) {
-        const carve = 1 - smoothstep(0.38, 1.35, riverDist);
-        height -= carve * 0.72;
-        if (riverDist < 0.72) {
+      if (edgeDist > 0.15 && riverDist < 1.38) {
+        const carve = 1 - smoothstep(0.38, 1.38, riverDist);
+        height -= carve * 0.78;
+        if (riverDist < 0.78) {
           terrain = 'river';
         }
       }
 
-      // 圓潤山丘／懸崖隆起（避開中心平地與河川）
-      if (terrain === 'grass' && Math.hypot(wx, wz) > 3.0) {
+      // 陡峭懸崖高地（不可直接通過，需要繞過！）
+      if (terrain === 'grass' && Math.hypot(wx, wz) > 2.8) {
         for (const c of cliffCenters) {
           const cd = Math.hypot(wx - c.x, wz - c.z);
           if (cd < c.r) {
-            const lift = 1 - smoothstep(0.4, c.r, cd);
-            height += lift * 1.25;
-            if (cd < c.r * 0.78) terrain = 'cliff';
+            const lift = 1 - smoothstep(0.35, c.r, cd);
+            height += lift * 1.65;
+            if (cd < c.r * 0.82) terrain = 'cliff';
           }
         }
       }
@@ -160,7 +160,7 @@ window.IslandGenerator = (function () {
     }
 
     const centerCandidates = tiles
-      .filter((t) => t.terrain === 'grass' && Math.hypot(t.wx, t.wz) < 3.6)
+      .filter((t) => t.terrain === 'grass' && Math.hypot(t.wx, t.wz) < 4.5)
       .sort((a, b) => Math.hypot(a.wx, a.wz) - Math.hypot(b.wx, b.wz));
 
     const hubTile = centerCandidates[0] || tiles.find((t) => t.buildable);
@@ -168,13 +168,23 @@ window.IslandGenerator = (function () {
       centerCandidates.find((t) => t !== hubTile && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= 1.8) ||
       tiles.find((t) => t.buildable && t !== hubTile);
 
-    const springPlants = window.GAME_CONFIG.SEASONAL_PLANTS.spring;
+    // 雙人模式 P2 降落點（盡量選在距離 P1 較遠的草地）
+    const p2HubTile =
+      tiles
+        .filter((t) => t.terrain === 'grass' && t.buildable && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= 5.0)
+        .sort((a, b) => Math.hypot(b.wx - hubTile.wx, b.wz - hubTile.wz) - Math.hypot(a.wx - hubTile.wx, a.wz - hubTile.wz))[0] ||
+      houseTile;
 
-    // 生成自然資源（森林、礦脈、黏土、以及四季果子植物）
+    const springPlants = window.GAME_CONFIG.SEASONAL_PLANTS.spring;
+    const springBushes = springPlants.filter((p) => p.shape !== 'fruit_tree');
+    const springFruitTrees = springPlants.filter((p) => p.shape === 'fruit_tree');
+
+    // 生成自然資源（森林、果樹、果叢、礦脈、黏土）
     for (const tile of tiles) {
-      if (tile === hubTile || tile === houseTile) continue;
+      if (tile === hubTile || tile === houseTile || tile === p2HubTile) continue;
       const distHub = Math.hypot(tile.wx - hubTile.wx, tile.wz - hubTile.wz);
-      if (distHub < 2.4) continue;
+      const distP2 = Math.hypot(tile.wx - p2HubTile.wx, tile.wz - p2HubTile.wz);
+      if (distHub < 2.2 || distP2 < 1.8) continue;
 
       const r = rand();
 
@@ -200,7 +210,7 @@ window.IslandGenerator = (function () {
         continue;
       }
 
-      if ((tile.terrain === 'sand' || (tile.terrain === 'grass' && tile.nearWater)) && r < 0.14) {
+      if ((tile.terrain === 'sand' || (tile.terrain === 'grass' && tile.nearWater)) && r < 0.15) {
         const res = {
           id: resIdCounter++,
           type: 'clay',
@@ -221,7 +231,7 @@ window.IslandGenerator = (function () {
       }
 
       if (tile.terrain === 'grass') {
-        if (r < 0.25) {
+        if (r < 0.22) {
           const res = {
             id: resIdCounter++,
             type: 'tree',
@@ -239,8 +249,29 @@ window.IslandGenerator = (function () {
           tile.resourceId = res.id;
           tile.buildable = false;
           resources.push(res);
-        } else if (r < 0.335) {
-          const plant = springPlants[Math.floor(rand() * springPlants.length)];
+        } else if (r < 0.295) {
+          // 野生果樹（可採集食物）
+          const ft = springFruitTrees[Math.floor(rand() * springFruitTrees.length)] || springPlants[0];
+          const res = {
+            id: resIdCounter++,
+            type: 'fruit_tree',
+            subtype: ft.id,
+            gx: tile.gx,
+            gz: tile.gz,
+            wx: tile.wx,
+            wz: tile.wz,
+            height: tile.height,
+            amount: 30,
+            maxAmount: 30,
+            scale: 0.88 + rand() * 0.28,
+            rot: rand() * Math.PI * 2
+          };
+          tile.resourceId = res.id;
+          tile.buildable = false;
+          resources.push(res);
+        } else if (r < 0.37) {
+          // 野生果叢（可採集食物）
+          const plant = springBushes[Math.floor(rand() * springBushes.length)] || springPlants[0];
           const res = {
             id: resIdCounter++,
             type: 'berry',
@@ -257,7 +288,7 @@ window.IslandGenerator = (function () {
           tile.resourceId = res.id;
           tile.buildable = false;
           resources.push(res);
-        } else if (r < 0.365) {
+        } else if (r < 0.405) {
           const oreRoll = rand();
           const subtype = oreRoll < 0.55 ? 'stone' : oreRoll < 0.8 ? 'iron' : 'copper';
           const res = {
@@ -289,6 +320,7 @@ window.IslandGenerator = (function () {
       resources,
       hubTile,
       houseTile,
+      p2HubTile,
       sampleTerrain,
       nextResourceId: () => resIdCounter++
     };

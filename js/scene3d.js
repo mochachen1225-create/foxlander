@@ -224,13 +224,13 @@ window.Scene3D = (function () {
     colorAttr.needsUpdate = true;
   }
 
-  // 僅在「建造模式」才顯示的輕柔格子，方便對齊放置建築
+  // 僅在「建造模式」才顯示的輕柔格子，方便對齊放置建築（含河道格，方便蓋橋）
   function buildPlacementGridOverlay(islandData) {
     const cellGeo = new THREE.PlaneGeometry(0.88, 0.88);
     cellGeo.rotateX(-Math.PI / 2);
 
     for (const tile of islandData.tiles) {
-      if (tile.terrain === 'river' || tile.terrain === 'cliff') continue;
+      if (tile.terrain === 'cliff') continue;
       const mat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
@@ -238,7 +238,8 @@ window.Scene3D = (function () {
         depthWrite: false
       });
       const m = new THREE.Mesh(cellGeo, mat);
-      m.position.set(tile.wx, tile.height + 0.04, tile.wz);
+      const yPos = tile.terrain === 'river' ? 0.14 : tile.height + 0.04;
+      m.position.set(tile.wx, yPos, tile.wz);
       m.userData = { tile };
       buildGridGroup.add(m);
     }
@@ -333,6 +334,28 @@ window.Scene3D = (function () {
         mound.position.set((i - 1) * 0.18, 0.12, (i % 2) * 0.14);
         mound.castShadow = true;
         grp.add(mound);
+      }
+    } else if (res.type === 'fruit_tree') {
+      // 野生果樹（可採集食物）
+      const plant = findPlantConfig(res.subtype);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7b5233, roughness: 0.9, flatShading: true });
+      const leafMat = new THREE.MeshStandardMaterial({ color: plant.leafColor, roughness: 0.8, flatShading: true });
+      const fruitMat = new THREE.MeshStandardMaterial({ color: plant.berryColor, roughness: 0.38, flatShading: true });
+
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.62, 6), trunkMat);
+      trunk.position.y = 0.31;
+      trunk.castShadow = true;
+      const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 0), leafMat);
+      crown.position.y = 0.88;
+      crown.castShadow = true;
+      grp.add(trunk, crown);
+
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const fr = new THREE.Mesh(new THREE.SphereGeometry(0.085, 6, 6), fruitMat);
+        fr.position.set(Math.cos(ang) * 0.34, 0.78 + (i % 2) * 0.16, Math.sin(ang) * 0.34);
+        fr.castShadow = true;
+        grp.add(fr);
       }
     } else if (res.type === 'berry') {
       // 四季專屬多種果子與植物造型！
@@ -783,6 +806,112 @@ window.Scene3D = (function () {
       pt.position.y = 0.6;
       grp.add(pt);
       campfireLights.push({ light: pt, flame });
+    } else if (type === 'house_clay') {
+      // 黏土磚房（較大、暖磚紅瓦）
+      const brickMat = new THREE.MeshStandardMaterial({ color: 0xd98a5f, roughness: 0.85, flatShading: true });
+      const tileRoof = new THREE.MeshStandardMaterial({ color: 0xb84a32, roughness: 0.78, flatShading: true });
+      const h = 0.56 + (level - 1) * 0.14;
+      const w = 0.78 + (level - 1) * 0.06;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), brickMat);
+      body.position.y = h / 2 + 0.04;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.84, 0.48, 4), tileRoof);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.y = h + 0.28;
+      roof.castShadow = true;
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 0.06), woodMat);
+      door.position.set(0, 0.18, w / 2 + 0.01);
+      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.14), stoneMat);
+      chim.position.set(0.24, h + 0.34, -0.15);
+      grp.add(body, roof, door, chim);
+    } else if (type === 'house_stone') {
+      // 石鐵大宅（石牆＋深藍鐵瓦＋雙層氣派大宅）
+      const ironRoof = new THREE.MeshStandardMaterial({ color: 0x456078, roughness: 0.55, metalness: 0.25, flatShading: true });
+      const stoneWall = new THREE.MeshStandardMaterial({ color: 0xded9cf, roughness: 0.82, flatShading: true });
+      const h = 0.74 + (level - 1) * 0.16;
+      const w = 0.88 + (level - 1) * 0.05;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, w), stoneMat);
+      base.position.y = 0.1;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, h, w * 0.94), stoneWall);
+      body.position.y = 0.2 + h / 2;
+      body.castShadow = true;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.85, 0.54, 4), ironRoof);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.y = 0.2 + h + 0.26;
+      roof.castShadow = true;
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 0.07), woodMat);
+      door.position.set(0, 0.28, (w * 0.94) / 2 + 0.01);
+      grp.add(base, body, roof, door);
+    } else if (type === 'bridge') {
+      // 過河木橋（平鋪橋板＋兩側護欄＋水下橋墩）
+      const deckMat = new THREE.MeshStandardMaterial({ color: 0xb67d47, roughness: 0.85, flatShading: true });
+      const railMat = new THREE.MeshStandardMaterial({ color: 0x7c4f28, roughness: 0.9, flatShading: true });
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.12, 1.06), deckMat);
+      deck.position.y = 0.28;
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      grp.add(deck);
+      for (const [px, pz] of [[-0.42, -0.42], [0.42, -0.42], [-0.42, 0.42], [0.42, 0.42]]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.65, 5), railMat);
+        post.position.set(px, 0.24, pz);
+        post.castShadow = true;
+        grp.add(post);
+      }
+      const rail1 = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.06, 0.06), railMat);
+      rail1.position.set(0, 0.52, -0.42);
+      const rail2 = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.06, 0.06), railMat);
+      rail2.position.set(0, 0.52, 0.42);
+      grp.add(rail1, rail2);
+    } else if (type === 'clinic') {
+      // 狐狸診所（白牆＋紅十字標誌）
+      const whiteWall = new THREE.MeshStandardMaterial({ color: 0xfdfdfd, roughness: 0.78, flatShading: true });
+      const redCross = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.45, flatShading: true });
+      const tealRoof = new THREE.MeshStandardMaterial({ color: 0x4ca6a8, roughness: 0.75, flatShading: true });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.52, 0.72), whiteWall);
+      body.position.y = 0.3;
+      body.castShadow = true;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.14, 0.8), tealRoof);
+      roof.position.y = 0.62;
+      roof.castShadow = true;
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.08), redCross);
+      crossH.position.set(0, 0.74, 0.28);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.08), redCross);
+      crossV.position.set(0, 0.74, 0.28);
+      grp.add(body, roof, crossH, crossV);
+    } else if (type === 'hospital') {
+      // 孤島醫院（雙層大型醫療中心＋大型紅十字）
+      const whiteWall = new THREE.MeshStandardMaterial({ color: 0xfafcff, roughness: 0.72, flatShading: true });
+      const redCross = new THREE.MeshStandardMaterial({ color: 0xe63946, emissive: 0x801018, emissiveIntensity: 0.25, flatShading: true });
+      const blueTrim = new THREE.MeshStandardMaterial({ color: 0x2f7ea3, roughness: 0.65, flatShading: true });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.86, 0.88), whiteWall);
+      base.position.y = 0.45;
+      base.castShadow = true;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.92), blueTrim);
+      trim.position.y = 0.92;
+      const signPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.1), whiteWall);
+      signPad.position.set(0, 1.18, 0);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.14), redCross);
+      crossH.position.set(0, 1.18, 0);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.32, 0.14), redCross);
+      crossV.position.set(0, 1.18, 0);
+      grp.add(base, trim, signPad, crossH, crossV);
+    }
+
+    // 雙人模式隊伍小旗標（P1 橘紅 / P2 天藍）
+    if (extra && extra.owner && !extra.isGhost && extra.showTeamFlag) {
+      const flagColor = extra.owner === 2 ? 0x2e90fa : 0xf06529;
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.02, 0.02, 0.55, 4),
+        new THREE.MeshStandardMaterial({ color: 0x5c4033 })
+      );
+      pole.position.set(0.38, 0.85, 0.38);
+      const flag = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.14, 0.04),
+        new THREE.MeshStandardMaterial({ color: flagColor, emissive: flagColor, emissiveIntensity: 0.25 })
+      );
+      flag.position.set(0.48, 1.04, 0.38);
+      grp.add(pole, flag);
     }
 
     return grp;
@@ -797,7 +926,8 @@ window.Scene3D = (function () {
         ? createConstructionVisual(b.status, b.progress || 0)
         : createBuildingVisual(b.type, b.level || 1, b);
 
-    mesh.position.set(b.wx, b.height, b.wz);
+    const yBase = b.type === 'bridge' ? 0.02 : b.height;
+    mesh.position.set(b.wx, yBase, b.wz);
     mesh.traverse((child) => {
       if (child.isMesh) {
         child.userData = { kind: 'building', buildingId: b.id };
@@ -819,7 +949,9 @@ window.Scene3D = (function () {
   function createFoxMesh(fox) {
     const grp = new THREE.Group();
     const isElder = fox.stage === 'elder';
-    const furMat = new THREE.MeshStandardMaterial({ color: isElder ? 0xd8a882 : 0xe86e2c, roughness: 0.78, flatShading: true });
+    const isP2 = fox.owner === 2;
+    const baseFurColor = isP2 ? (isElder ? 0xa9c4d9 : 0x4b9ce2) : (isElder ? 0xd8a882 : 0xe86e2c);
+    const furMat = new THREE.MeshStandardMaterial({ color: baseFurColor, roughness: 0.78, flatShading: true });
     const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff6e8, roughness: 0.82, flatShading: true });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x2b2019, roughness: 0.6 });
 
@@ -892,10 +1024,20 @@ window.Scene3D = (function () {
     carryBox.name = 'carryBox';
     grp.add(carryBox);
 
+    // 生病提示紅點
+    const sickBadge = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.09, 0),
+      new THREE.MeshStandardMaterial({ color: 0xe63946, emissive: 0xc1121f, emissiveIntensity: 0.7 })
+    );
+    sickBadge.position.set(0, 0.78, 0);
+    sickBadge.visible = false;
+    sickBadge.name = 'sickBadge';
+    grp.add(sickBadge);
+
     grp.traverse((c) => {
       if (c.isMesh) c.userData = { kind: 'fox', foxId: fox.id };
     });
-    grp.userData = { kind: 'fox', foxId: fox.id, stage: fox.stage, furMat };
+    grp.userData = { kind: 'fox', foxId: fox.id, stage: fox.stage, owner: fox.owner || 1, furMat };
 
     const stageCfg = window.GAME_CONFIG.LIFE_STAGES[fox.stage];
     grp.scale.setScalar(stageCfg.scale);
@@ -924,18 +1066,29 @@ window.Scene3D = (function () {
         mesh.userData.stage = fox.stage;
         const sc = window.GAME_CONFIG.LIFE_STAGES[fox.stage].scale;
         mesh.scale.setScalar(sc);
-        mesh.userData.furMat.color.setHex(fox.stage === 'elder' ? 0xd8a882 : 0xe86e2c);
+        const isP2 = fox.owner === 2;
+        mesh.userData.furMat.color.setHex(
+          isP2 ? (fox.stage === 'elder' ? 0xa9c4d9 : 0x4b9ce2) : (fox.stage === 'elder' ? 0xd8a882 : 0xe86e2c)
+        );
       }
 
       const bounce = fox.isMoving ? Math.abs(Math.sin(clockTime * 11 + fox.id)) * 0.12 : 0;
-      mesh.position.set(fox.x, (fox.y || 0.55) + bounce, fox.z);
+      const sleepDrop = fox.sleepingOutside ? -0.08 : 0;
+      mesh.position.set(fox.x, (fox.y || 0.55) + bounce + sleepDrop, fox.z);
       mesh.rotation.y = fox.facing || 0;
+      mesh.rotation.z = fox.sleepingOutside ? 0.55 : 0;
 
       const tail = mesh.getObjectByName('tail');
       if (tail) tail.rotation.y = Math.sin(clockTime * 7 + fox.id) * 0.28;
 
       const carry = mesh.getObjectByName('carryBox');
       if (carry) carry.visible = fox.carrying > 0;
+
+      const sickBadge = mesh.getObjectByName('sickBadge');
+      if (sickBadge) {
+        sickBadge.visible = !!fox.isSick;
+        if (fox.isSick) sickBadge.position.y = 0.78 + Math.sin(clockTime * 6 + fox.id) * 0.06;
+      }
     }
   }
 
@@ -1060,7 +1213,7 @@ window.Scene3D = (function () {
     });
 
     if (def && def.gatherRadius) {
-      showRangeIndicator(gx, gz, gh, def.gatherRadius, isValid ? 0x3b9eff : 0xf0544f);
+      showRangeIndicator(gx, gz, gh, def.gatherRadius, isValid ? (def.gatherColor || 0x3b9eff) : 0xf0544f);
     } else {
       hideRangeIndicator();
     }
@@ -1080,7 +1233,18 @@ window.Scene3D = (function () {
   }
 
   function zoomCamera(deltaDist) {
-    camState.distance = Math.max(10, Math.min(42, camState.distance + deltaDist));
+    camState.distance = Math.max(8, Math.min(44, camState.distance + deltaDist));
+    updateCameraTransform();
+  }
+
+  // 支援前後左右平移視角（搭配 WASD / 方向鍵 / 畫面方向按鈕）
+  function panCamera(forwardAmt, rightAmt) {
+    const right = new THREE.Vector3(Math.cos(camState.yaw), 0, -Math.sin(camState.yaw));
+    const forward = new THREE.Vector3(-Math.sin(camState.yaw), 0, -Math.cos(camState.yaw));
+    camState.target.addScaledVector(forward, forwardAmt);
+    camState.target.addScaledVector(right, rightAmt);
+    camState.target.x = Math.max(-16, Math.min(16, camState.target.x));
+    camState.target.z = Math.max(-16, Math.min(16, camState.target.z));
     updateCameraTransform();
   }
 
@@ -1238,6 +1402,7 @@ window.Scene3D = (function () {
     hideRangeIndicator,
     rotateCamera,
     zoomCamera,
+    panCamera,
     resetCamera,
     render
   };
