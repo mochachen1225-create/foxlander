@@ -11,6 +11,8 @@
 
   let activeBuildType = null;
   let activeAreaSize = 1;
+  let activeRotation = 0; // 0:0°, 1:90°, 2:180°, 3:270°
+  let lastHoverTile = null;
   let batchDrawEnabled = false;
   let rezoneBuildingId = null; // 正在重新設定採集範圍中心的建築 ID
   let inspectedEntity = null; // { kind: 'building'|'fox', id }
@@ -165,7 +167,8 @@
     const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
     lastFrameTime = now;
 
-    if (window.FoxSim.getState()) {
+    const stLoop = window.FoxSim.getState();
+    if (stLoop) {
       processCameraKeys(dt);
       // 線上訪客端由房主權威模擬並同步快照；本機或房主端正常 tick
       if (!(window.FoxNet && window.FoxNet.isGuest())) {
@@ -173,6 +176,9 @@
         if (window.FoxNet && window.FoxNet.isHost() && window.FoxNet.isConnected()) {
           window.FoxNet.sendSnapshot(window.FoxSim.exportSnapshot());
         }
+      }
+      if (window.Scene3D.applyTimeOfDay) {
+        window.Scene3D.applyTimeOfDay(stLoop.dayProgress || 0);
       }
     } else {
       window.Scene3D.rotateCamera(dt * 0.14);
@@ -366,9 +372,13 @@
       const costStr = Object.entries(def.cost)
         .map(([k, v]) => `${resEmoji[k] || ''}${v}`)
         .join(' ');
+      const sizeBadge =
+        (def.footprintW && def.footprintW > 1) || (def.footprintH && def.footprintH > 1)
+          ? ` (${def.footprintW || 1}×${def.footprintH || 1})`
+          : '';
       btn.innerHTML = `
         <div class="b-icon">${def.icon}</div>
-        <div class="b-name">${def.name}</div>
+        <div class="b-name">${def.name}${sizeBadge}</div>
         <div class="b-cost">${costStr}</div>
       `;
       btn.addEventListener('click', () => toggleBuildMode(def.id));
@@ -398,9 +408,28 @@
       btn.addEventListener('click', () => {
         activeAreaSize = sz.size;
         renderOrchardSizePicker();
-        window.Scene3D.setPlacementGhost('orchard', activeAreaSize);
+        window.Scene3D.setPlacementGhost('orchard', activeAreaSize, activeRotation);
       });
       picker.appendChild(btn);
+    }
+  }
+
+  function updateRotateBtnUI() {
+    const rotBtn = $('btn-rotate-build');
+    if (rotBtn) {
+      rotBtn.textContent = `🔄 旋轉 (R) ${activeRotation * 90}°`;
+    }
+  }
+
+  function rotateActiveBuild() {
+    if (!activeBuildType) return;
+    activeRotation = (activeRotation + 1) % 4;
+    updateRotateBtnUI();
+    if (lastHoverTile) {
+      const valid = window.FoxSim.canPlaceBuilding(activeBuildType, lastHoverTile, activeAreaSize, activeRotation);
+      window.Scene3D.updatePlacementGhost(lastHoverTile, valid, activeRotation);
+    } else {
+      window.Scene3D.setPlacementGhost(activeBuildType, activeAreaSize, activeRotation);
     }
   }
 
@@ -411,6 +440,7 @@
     }
     const def = window.GAME_CONFIG.BUILDINGS[type];
     activeAreaSize = 1;
+    activeRotation = 0;
     rezoneBuildingId = null;
     const cost = window.FoxSim.getScaledCost(type, activeAreaSize);
     if (!window.FoxSim.canAfford(cost)) {
@@ -431,16 +461,23 @@
         ? `（圓圈為採集範圍，蓋好後可隨時移動範圍位置與大小）`
         : def.scalableArea
         ? '（可切換範圍大小，物資依範圍計算）'
+        : (def.footprintW > 1 || def.footprintH > 1)
+        ? `（佔地 ${def.footprintW}×${def.footprintH}，按 R 旋轉面向）`
         : '';
-    $('build-banner-text').textContent = `放置「${def.icon} ${def.name}」${extra} — 點擊建 1 座，長按拖曳可「畫一大格」批次建造（右鍵 / ESC 取消）`;
+    $('build-banner-text').textContent = `放置「${def.icon} ${def.name}」${extra} — 按 R 旋轉面向｜長按拖曳「畫一大格」（右鍵 / ESC 取消）`;
     $('build-banner').classList.remove('hidden');
+    const rotBtn = $('btn-rotate-build');
+    if (rotBtn) {
+      rotBtn.classList.remove('hidden');
+      updateRotateBtnUI();
+    }
     const batchBtn = $('btn-toggle-batch');
     if (batchBtn) {
       batchBtn.classList.remove('hidden');
       batchBtn.classList.toggle('active', batchDrawEnabled);
     }
     renderOrchardSizePicker();
-    window.Scene3D.setPlacementGhost(type, activeAreaSize);
+    window.Scene3D.setPlacementGhost(type, activeAreaSize, activeRotation);
     window.Scene3D.setBatchDrawMode(batchDrawEnabled);
   }
 
@@ -453,6 +490,8 @@
     rezoneBuildingId = buildingId;
     document.querySelectorAll('.build-btn').forEach((btn) => btn.classList.remove('active'));
     $('orchard-size-picker').classList.add('hidden');
+    const rotBtn = $('btn-rotate-build');
+    if (rotBtn) rotBtn.classList.add('hidden');
     const batchBtn = $('btn-toggle-batch');
     if (batchBtn) batchBtn.classList.add('hidden');
     $('build-banner-text').textContent = `🎯 點擊島上任意位置，為「${def.icon} ${def.name}」設定新的採集範圍中心（右鍵或 ESC 取消）`;
@@ -463,6 +502,8 @@
   function cancelBuildMode() {
     activeBuildType = null;
     activeAreaSize = 1;
+    activeRotation = 0;
+    lastHoverTile = null;
     batchDrawEnabled = false;
     rezoneBuildingId = null;
     document.querySelectorAll('.build-btn').forEach((b) => b.classList.remove('active'));
@@ -484,7 +525,7 @@
     const def = window.GAME_CONFIG.BUILDINGS[activeBuildType];
     const st = window.FoxSim.getState();
     const owner = (st && st.activePlayer) || 1;
-    const plan = window.FoxSim.computeBatchPlan(activeBuildType, startTile, endTile, activeAreaSize, owner);
+    const plan = window.FoxSim.computeBatchPlan(activeBuildType, startTile, endTile, activeAreaSize, owner, activeRotation);
     window.Scene3D.updateBatchPreview(plan.items);
     const costTxt = formatCostShort(plan.totalCost) || '免費';
     const warnShort =
@@ -499,38 +540,34 @@
     const def = window.GAME_CONFIG.BUILDINGS[activeBuildType];
     const st = window.FoxSim.getState();
     const owner = (st && st.activePlayer) || 1;
-    const plan = window.FoxSim.computeBatchPlan(activeBuildType, startTile, endTile, activeAreaSize, owner);
+    const plan = window.FoxSim.computeBatchPlan(activeBuildType, startTile, endTile, activeAreaSize, owner, activeRotation);
     if (!plan.buildableTiles.length) {
       if (plan.totalValidTerrain > 0) {
         showToast('物資不足，無法建造目前框選的區域！');
       } else {
         showToast('框選範圍內沒有可建造的合法空地！');
       }
-      selectBuildType(activeBuildType);
       return;
     }
     const coords = plan.buildableTiles.map((t) => ({ gx: t.gx, gz: t.gz }));
     const res = dispatchAction(
-      { kind: 'placeBuildingBatch', type: activeBuildType, coords, areaSize: activeAreaSize },
-      () => window.FoxSim.placeBuildingBatch(activeBuildType, coords, { areaSize: activeAreaSize, owner })
+      { kind: 'placeBuildingBatch', type: activeBuildType, coords, areaSize: activeAreaSize, rotation: activeRotation },
+      () => window.FoxSim.placeBuildingBatch(activeBuildType, coords, { areaSize: activeAreaSize, rotation: activeRotation, owner })
     );
     if (res) {
       showToast(`📐 批次建造「${def.icon} ${def.name}」× ${coords.length} 座！`);
       if (window.Scene3D.refreshBuildGridColors) {
         window.Scene3D.refreshBuildGridColors(activeBuildType);
       }
-      // 保留在建造模式方便繼續畫下一區，同時恢復提示
-      selectBuildType(activeBuildType);
     }
   }
 
   function handleDragBuildCancel() {
-    if (activeBuildType) {
-      selectBuildType(activeBuildType);
-    }
+    // 取消框選時維持目前建造模式與面向
   }
 
   function handleTileHover(tile) {
+    lastHoverTile = tile || null;
     if (rezoneBuildingId && tile) {
       const st = window.FoxSim.getState();
       const b = st && st.buildings.find((x) => x.id === rezoneBuildingId);
@@ -541,8 +578,8 @@
       return;
     }
     if (!activeBuildType) return;
-    const valid = window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize);
-    window.Scene3D.updatePlacementGhost(tile, valid);
+    const valid = window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize, activeRotation);
+    window.Scene3D.updatePlacementGhost(tile, valid, activeRotation);
   }
 
   function handleTileClick(tile) {
@@ -564,18 +601,18 @@
       showToast('物資不足，無法建造目前圈選的範圍！');
       return;
     }
-    if (!window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize)) {
+    if (!window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize, activeRotation)) {
       const def = window.GAME_CONFIG.BUILDINGS[activeBuildType];
       showToast(
         def.placeOn === 'river'
           ? '木橋必須架設在河道格子上！'
-          : '這裡不能建造（請選平坦空地，避開懸崖與河流；漁屋需靠水邊）'
+          : '這裡不能建造（請選足夠大的平坦空地，避開懸崖與河流；按 R 可旋轉方向）'
       );
       return;
     }
     const built = dispatchAction(
-      { kind: 'placeBuilding', type: activeBuildType, gx: tile.gx, gz: tile.gz, areaSize: activeAreaSize },
-      () => window.FoxSim.placeBuilding(activeBuildType, tile, { areaSize: activeAreaSize })
+      { kind: 'placeBuilding', type: activeBuildType, gx: tile.gx, gz: tile.gz, areaSize: activeAreaSize, rotation: activeRotation },
+      () => window.FoxSim.placeBuilding(activeBuildType, tile, { areaSize: activeAreaSize, rotation: activeRotation })
     );
     if (built) {
       cancelBuildMode();
@@ -1021,6 +1058,29 @@
     $('btn-cancel-build').addEventListener('click', cancelBuildMode);
     $('btn-close-inspector').addEventListener('click', closeInspector);
 
+    const rotateBtn = $('btn-rotate-build');
+    if (rotateBtn) {
+      rotateBtn.addEventListener('click', rotateActiveBuild);
+    }
+
+    // 底部設施工具列支援滑鼠滾輪左右捲動（並阻止事件傳到 3D 畫面縮放）
+    const bottomDock = document.querySelector('.bottom-dock');
+    const dockScroll = $('build-dock');
+    if (bottomDock && dockScroll) {
+      bottomDock.addEventListener(
+        'wheel',
+        (e) => {
+          const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+          if (delta !== 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            dockScroll.scrollLeft += delta;
+          }
+        },
+        { passive: false }
+      );
+    }
+
     const batchToggleBtn = $('btn-toggle-batch');
     if (batchToggleBtn) {
       batchToggleBtn.addEventListener('click', () => {
@@ -1174,6 +1234,11 @@
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
       if (e.key === 'Escape') {
         cancelBuildMode();
+        return;
+      }
+      if ((e.key === 'r' || e.key === 'R') && activeBuildType) {
+        e.preventDefault();
+        rotateActiveBuild();
         return;
       }
       if (e.key === 'Tab' && window.FoxSim.isTwoPlayer()) {

@@ -559,15 +559,32 @@ window.FoxSim = (function () {
     return out;
   }
 
-  function getFootprintTiles(centerTile, areaSize) {
-    const size = areaSize || 1;
+  function getFootprintDims(type, areaSize, rotation) {
+    const def = type ? window.GAME_CONFIG.BUILDINGS[type] : null;
+    if (def && def.scalableArea) {
+      const sz = areaSize || 1;
+      return { w: sz, h: sz };
+    }
+    const baseW = (def && def.footprintW) || (areaSize || 1);
+    const baseH = (def && def.footprintH) || (areaSize || 1);
+    const rot = ((rotation || 0) % 4 + 4) % 4;
+    if (rot === 1 || rot === 3) {
+      return { w: baseH, h: baseW };
+    }
+    return { w: baseW, h: baseH };
+  }
+
+  function getFootprintTiles(centerTile, areaSize, rotation, type) {
     if (!centerTile) return [];
-    if (size <= 1) return [centerTile];
-    const start = -Math.floor((size - 1) / 2);
+    const dims = type ? getFootprintDims(type, areaSize, rotation) : { w: areaSize || 1, h: areaSize || 1 };
+    const { w, h } = dims;
+    if (w <= 1 && h <= 1) return [centerTile];
+    const startX = -Math.floor((w - 1) / 2);
+    const startZ = -Math.floor((h - 1) / 2);
     const list = [];
-    for (let dx = 0; dx < size; dx++) {
-      for (let dz = 0; dz < size; dz++) {
-        const t = island.tileMap.get(`${centerTile.gx + start + dx},${centerTile.gz + start + dz}`);
+    for (let dx = 0; dx < w; dx++) {
+      for (let dz = 0; dz < h; dz++) {
+        const t = island.tileMap.get(`${centerTile.gx + startX + dx},${centerTile.gz + startZ + dz}`);
         if (!t) return null;
         list.push(t);
       }
@@ -575,7 +592,7 @@ window.FoxSim = (function () {
     return list;
   }
 
-  function canPlaceBuilding(type, tile, areaSize) {
+  function canPlaceBuilding(type, tile, areaSize, rotation) {
     if (!tile) return false;
     const def = window.GAME_CONFIG.BUILDINGS[type];
     if (!def) return false;
@@ -586,8 +603,10 @@ window.FoxSim = (function () {
     }
 
     const size = def.scalableArea ? areaSize || 1 : 1;
-    const footprint = getFootprintTiles(tile, size);
-    if (!footprint || footprint.length !== size * size) return false;
+    const rot = ((rotation || 0) % 4 + 4) % 4;
+    const dims = getFootprintDims(type, size, rot);
+    const footprint = getFootprintTiles(tile, size, rot, type);
+    if (!footprint || footprint.length !== dims.w * dims.h) return false;
     for (const t of footprint) {
       if (!t.buildable || t.buildingId || t.resourceId) return false;
     }
@@ -607,11 +626,13 @@ window.FoxSim = (function () {
   function placeBuildingInternal(type, tile, isFree, options) {
     const def = window.GAME_CONFIG.BUILDINGS[type];
     const areaSize = def.scalableArea ? (options && options.areaSize) || 1 : 1;
+    const rotation = (((options && options.rotation) || 0) % 4 + 4) % 4;
+    const dims = getFootprintDims(type, areaSize, rotation);
     const owner = (options && options.owner) || state.activePlayer || 1;
     const cost = getScaledCost(type, areaSize);
 
     if (!isFree) {
-      if (!canPlaceBuilding(type, tile, areaSize)) return null;
+      if (!canPlaceBuilding(type, tile, areaSize, rotation)) return null;
       if (!canAfford(cost, owner)) {
         toast('物資不足，無法建造！');
         return null;
@@ -619,7 +640,7 @@ window.FoxSim = (function () {
       spend(cost, owner);
     }
 
-    const footprint = getFootprintTiles(tile, areaSize) || [tile];
+    const footprint = getFootprintTiles(tile, areaSize, rotation, type) || [tile];
     const cx = footprint.reduce((s, t) => s + t.wx, 0) / footprint.length;
     const cz = footprint.reduce((s, t) => s + t.wz, 0) / footprint.length;
     const avgH = footprint.reduce((s, t) => s + t.height, 0) / footprint.length;
@@ -631,6 +652,9 @@ window.FoxSim = (function () {
       type,
       level: 1,
       areaSize,
+      rotation,
+      footprintW: dims.w,
+      footprintH: dims.h,
       tiles: footprint.map((t) => ({ gx: t.gx, gz: t.gz })),
       costPaid: cost,
       status: isFree ? 'active' : 'building',
@@ -679,13 +703,16 @@ window.FoxSim = (function () {
   }
 
   // 計算長按拖曳「畫一大格」的批次建造計畫（不扣除資源，僅預覽）
-  function computeBatchPlan(type, startTile, endTile, areaSize, owner) {
+  function computeBatchPlan(type, startTile, endTile, areaSize, owner, rotation) {
     if (!state || !island || !startTile || !endTile) {
       return { width: 0, height: 0, items: [], buildableTiles: [], totalCost: {}, affordableCount: 0, totalValidTerrain: 0 };
     }
     const def = window.GAME_CONFIG.BUILDINGS[type];
     const sz = def && def.scalableArea ? areaSize || 1 : 1;
-    const step = Math.max(1, sz);
+    const rot = ((rotation || 0) % 4 + 4) % 4;
+    const dims = getFootprintDims(type, sz, rot);
+    const stepX = Math.max(1, dims.w);
+    const stepZ = Math.max(1, dims.h);
     const pOwner = owner || state.activePlayer || 1;
     const unitCost = getScaledCost(type, sz);
 
@@ -694,8 +721,8 @@ window.FoxSim = (function () {
     const minZ = Math.min(startTile.gz, endTile.gz);
     const maxZ = Math.max(startTile.gz, endTile.gz);
 
-    const width = Math.floor((maxX - minX) / step) + 1;
-    const height = Math.floor((maxZ - minZ) / step) + 1;
+    const width = Math.floor((maxX - minX) / stepX) + 1;
+    const height = Math.floor((maxZ - minZ) / stepZ) + 1;
 
     const bucket = getResBucket(pOwner);
     const rem = { ...bucket };
@@ -706,14 +733,14 @@ window.FoxSim = (function () {
     let totalValidTerrain = 0;
     const MAX_BATCH = 64;
 
-    for (let gx = minX; gx <= maxX; gx += step) {
-      for (let gz = minZ; gz <= maxZ; gz += step) {
+    for (let gx = minX; gx <= maxX; gx += stepX) {
+      for (let gz = minZ; gz <= maxZ; gz += stepZ) {
         if (items.length >= MAX_BATCH) break;
         const t = island.tileMap.get(`${gx},${gz}`);
         if (!t) continue;
-        const okTerrain = canPlaceBuilding(type, t, sz);
+        const okTerrain = canPlaceBuilding(type, t, sz, rot);
         if (!okTerrain) {
-          items.push({ tile: t, state: 'invalid', areaSize: sz });
+          items.push({ tile: t, state: 'invalid', areaSize: sz, w: dims.w, h: dims.h, rotation: rot });
           continue;
         }
         totalValidTerrain++;
@@ -731,9 +758,9 @@ window.FoxSim = (function () {
           }
           affordableCount++;
           buildableTiles.push(t);
-          items.push({ tile: t, state: 'ok', areaSize: sz });
+          items.push({ tile: t, state: 'ok', areaSize: sz, w: dims.w, h: dims.h, rotation: rot });
         } else {
-          items.push({ tile: t, state: 'nofund', areaSize: sz });
+          items.push({ tile: t, state: 'nofund', areaSize: sz, w: dims.w, h: dims.h, rotation: rot });
         }
       }
       if (items.length >= MAX_BATCH) break;
@@ -756,15 +783,16 @@ window.FoxSim = (function () {
     const def = window.GAME_CONFIG.BUILDINGS[type];
     if (!def) return [];
     const sz = def.scalableArea ? (options && options.areaSize) || 1 : 1;
+    const rot = (((options && options.rotation) || 0) % 4 + 4) % 4;
     const owner = (options && options.owner) || state.activePlayer || 1;
     const built = [];
     for (const coord of tileCoords) {
       const tile = island.tileMap.get(`${coord.gx},${coord.gz}`);
       if (!tile) continue;
-      if (!canPlaceBuilding(type, tile, sz)) continue;
+      if (!canPlaceBuilding(type, tile, sz, rot)) continue;
       const cost = getScaledCost(type, sz);
       if (!canAfford(cost, owner)) break;
-      const b = placeBuildingInternal(type, tile, false, { areaSize: sz, owner, silentLog: true });
+      const b = placeBuildingInternal(type, tile, false, { areaSize: sz, rotation: rot, owner, silentLog: true });
       if (b) built.push(b);
     }
     if (built.length > 0) {
@@ -1213,7 +1241,7 @@ window.FoxSim = (function () {
             const types = def.resourceTypes || [def.resourceType];
             const zcx = typeof b.gatherCenterX === 'number' ? b.gatherCenterX : b.wx;
             const zcz = typeof b.gatherCenterZ === 'number' ? b.gatherCenterZ : b.wz;
-            const zRad = b.gatherRadius || def.gatherRadius || 5.5;
+            const zRad = b.gatherRadius || def.gatherRadius || 3.0;
             const res = findNearestResourceInZone(zcx, zcz, types, zRad, fox);
             if (res) {
               fox.targetResId = res.id;
@@ -1917,7 +1945,7 @@ window.FoxSim = (function () {
         }
       }
       const progStep = Math.floor((b.progress || 0) * 10);
-      const sig = `${b.type}|${b.level}|${b.status}|${progStep}|${b.areaSize || 1}|${b.farmStage || ''}|${b.farmCropId || ''}`;
+      const sig = `${b.type}|${b.level}|${b.status}|${progStep}|${b.areaSize || 1}|${b.rotation || 0}|${b.farmStage || ''}|${b.farmCropId || ''}`;
       if (needRebuildIsland || lastNetBuildingSig.get(b.id) !== sig) {
         window.Scene3D.addOrUpdateBuildingMesh(b);
         lastNetBuildingSig.set(b.id, sig);
@@ -1946,12 +1974,12 @@ window.FoxSim = (function () {
       switch (action.kind) {
         case 'placeBuilding': {
           const tile = island.tileMap.get(`${action.gx},${action.gz}`);
-          const b = tile ? placeBuildingInternal(action.type, tile, false, { areaSize: action.areaSize || 1, owner: p }) : null;
+          const b = tile ? placeBuildingInternal(action.type, tile, false, { areaSize: action.areaSize || 1, rotation: action.rotation || 0, owner: p }) : null;
           res = b ? { ok: true, buildingId: b.id } : { ok: false, error: '無法在此處建造或物資不足' };
           break;
         }
         case 'placeBuildingBatch': {
-          const built = placeBuildingBatch(action.type, action.coords || [], { areaSize: action.areaSize || 1, owner: p });
+          const built = placeBuildingBatch(action.type, action.coords || [], { areaSize: action.areaSize || 1, rotation: action.rotation || 0, owner: p });
           res = { ok: built.length > 0, count: built.length };
           break;
         }
@@ -2032,6 +2060,7 @@ window.FoxSim = (function () {
     getMedicalStats,
     getMaxWorkersFor,
     getScaledCost,
+    getFootprintDims,
     getFootprintTiles,
     getPlantMeta,
     countResourcesInRadius,

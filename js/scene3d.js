@@ -7,8 +7,14 @@ window.Scene3D = (function () {
   let rangeIndicator = null;
   let ghostBuildingType = null;
   let ghostAreaSize = 1;
+  let ghostRotation = 0;
   let currentIsland = null;
   let batchDrawLocked = false;
+  let sunMesh = null;
+  let moonMesh = null;
+  let starField = null;
+  let currentDayProgress = 0.28;
+  let currentNightFactor = 0;
 
   const dragBuild = {
     active: false,
@@ -124,8 +130,47 @@ window.Scene3D = (function () {
     scene.add(islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, foxGroup);
 
     createSeasonalParticles();
+    createSkyCelestials();
     bindInputEvents(renderer.domElement);
     window.addEventListener('resize', onResize);
+  }
+
+  function createSkyCelestials() {
+    // 太陽（暖金球體）
+    const sunGeo = new THREE.SphereGeometry(2.2, 16, 16);
+    const sunMat = new THREE.MeshBasicMaterial({ color: 0xfff0a8, fog: false });
+    sunMesh = new THREE.Mesh(sunGeo, sunMat);
+    scene.add(sunMesh);
+
+    // 月亮（銀白光球）
+    const moonGeo = new THREE.SphereGeometry(1.65, 16, 16);
+    const moonMat = new THREE.MeshBasicMaterial({ color: 0xe6f0ff, fog: false });
+    moonMesh = new THREE.Mesh(moonGeo, moonMat);
+    scene.add(moonMesh);
+
+    // 夜間滿天星斗
+    const starCount = 360;
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.44 + 0.04;
+      const r = 82 + Math.random() * 14;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.72,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false
+    });
+    starField = new THREE.Points(starGeo, starMat);
+    scene.add(starField);
   }
 
   function createSeasonalParticles() {
@@ -455,9 +500,15 @@ window.Scene3D = (function () {
     }
   }
 
-  // 施工中／拆除中鷹架模型
-  function createConstructionVisual(status, progress) {
+  // 施工中／拆除中鷹架模型（依佔地寬高自動縮放）
+  function createConstructionVisual(status, progress, extra) {
     const grp = new THREE.Group();
+    const def = extra && extra.type ? window.GAME_CONFIG.BUILDINGS[extra.type] : null;
+    const bw = (def && def.scalableArea) ? (extra.areaSize || 1) : ((def && def.footprintW) || 1);
+    const bh = (def && def.scalableArea) ? (extra.areaSize || 1) : ((def && def.footprintH) || 1);
+    const spanX = bw * 0.9 - 0.04;
+    const spanZ = bh * 0.9 - 0.04;
+
     const scaffoldMat = new THREE.MeshStandardMaterial({
       color: status === 'demolishing' ? 0xc9624b : 0xb38452,
       roughness: 0.9,
@@ -465,7 +516,7 @@ window.Scene3D = (function () {
     });
     const baseMat = new THREE.MeshStandardMaterial({ color: 0x8f7758, roughness: 0.95 });
 
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.08, 0.86), baseMat);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(spanX, 0.08, spanZ), baseMat);
     pad.position.y = 0.04;
     pad.receiveShadow = true;
     grp.add(pad);
@@ -473,7 +524,9 @@ window.Scene3D = (function () {
     // 四根木頭施工鷹架柱
     const h = 0.35 + (status === 'demolishing' ? 1 - progress : progress) * 0.55;
     const postGeo = new THREE.BoxGeometry(0.07, h, 0.07);
-    for (const [px, pz] of [[-0.36, -0.36], [0.36, -0.36], [-0.36, 0.36], [0.36, 0.36]]) {
+    const pxOff = spanX * 0.42;
+    const pzOff = spanZ * 0.42;
+    for (const [px, pz] of [[-pxOff, -pzOff], [pxOff, -pzOff], [-pxOff, pzOff], [pxOff, pzOff]]) {
       const p = new THREE.Mesh(postGeo, scaffoldMat);
       p.position.set(px, h / 2, pz);
       p.castShadow = true;
@@ -483,7 +536,7 @@ window.Scene3D = (function () {
     // 中央隨進度長高（或縮小）的半成品結構
     const coreH = Math.max(0.12, (status === 'demolishing' ? 1 - progress : progress) * 0.65);
     const core = new THREE.Mesh(
-      new THREE.BoxGeometry(0.56, coreH, 0.56),
+      new THREE.BoxGeometry(spanX * 0.65, coreH, spanZ * 0.65),
       new THREE.MeshStandardMaterial({
         color: status === 'demolishing' ? 0xd99b8c : 0xe3cba6,
         roughness: 0.85,
@@ -825,42 +878,81 @@ window.Scene3D = (function () {
       grp.add(pt);
       campfireLights.push({ light: pt, flame });
     } else if (type === 'house_clay') {
-      // 黏土磚房（較大、暖磚紅瓦）
+      // 黏土磚房（佔地 2×1，寬敞雙開間暖磚紅瓦住宅）
       const brickMat = new THREE.MeshStandardMaterial({ color: 0xd98a5f, roughness: 0.85, flatShading: true });
       const tileRoof = new THREE.MeshStandardMaterial({ color: 0xb84a32, roughness: 0.78, flatShading: true });
-      const h = 0.56 + (level - 1) * 0.14;
-      const w = 0.78 + (level - 1) * 0.06;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), brickMat);
-      body.position.y = h / 2 + 0.04;
+      const winMat = new THREE.MeshStandardMaterial({ color: 0xffe49e, emissive: 0xffb347, emissiveIntensity: 0.45, roughness: 0.4 });
+      const h = 0.62;
+      const wX = 1.66;
+      const wZ = 0.82;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(wX + 0.08, 0.1, wZ + 0.08), stoneMat);
+      base.position.y = 0.05;
+      base.receiveShadow = true;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(wX, h, wZ), brickMat);
+      body.position.y = 0.1 + h / 2;
       body.castShadow = true;
       body.receiveShadow = true;
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.84, 0.48, 4), tileRoof);
-      roof.rotation.y = Math.PI / 4;
-      roof.position.y = h + 0.28;
+      // 雙斜紅瓦屋頂（沿 X 軸延伸）
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.66, wX + 0.18, 4), tileRoof);
+      roof.rotation.z = Math.PI / 2;
+      roof.rotation.x = Math.PI / 4;
+      roof.scale.set(1, 1, 0.92);
+      roof.position.y = 0.1 + h + 0.24;
       roof.castShadow = true;
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 0.06), woodMat);
-      door.position.set(0, 0.18, w / 2 + 0.01);
-      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.14), stoneMat);
-      chim.position.set(0.24, h + 0.34, -0.15);
-      grp.add(body, roof, door, chim);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.06), woodMat);
+      door.position.set(0, 0.27, wZ / 2 + 0.01);
+      const winL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.05), winMat);
+      winL.position.set(-0.48, 0.44, wZ / 2 + 0.01);
+      const winR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.05), winMat);
+      winR.position.set(0.48, 0.44, wZ / 2 + 0.01);
+      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, 0.18), stoneMat);
+      chim.position.set(0.52, 0.1 + h + 0.38, -0.14);
+      grp.add(base, body, roof, door, winL, winR, chim);
     } else if (type === 'house_stone') {
-      // 石鐵大宅（石牆＋深藍鐵瓦＋雙層氣派大宅）
+      // 石鐵大宅（佔地 2×2，氣派石牆莊園＋主廳與角塔）
       const ironRoof = new THREE.MeshStandardMaterial({ color: 0x456078, roughness: 0.55, metalness: 0.25, flatShading: true });
       const stoneWall = new THREE.MeshStandardMaterial({ color: 0xded9cf, roughness: 0.82, flatShading: true });
-      const h = 0.74 + (level - 1) * 0.16;
-      const w = 0.88 + (level - 1) * 0.05;
-      const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, w), stoneMat);
-      base.position.y = 0.1;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, h, w * 0.94), stoneWall);
-      body.position.y = 0.2 + h / 2;
+      const winMat = new THREE.MeshStandardMaterial({ color: 0xffe6a3, emissive: 0xffb347, emissiveIntensity: 0.5, roughness: 0.35 });
+      const span = 1.76;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(span, 0.16, span), stoneMat);
+      base.position.y = 0.08;
+      base.receiveShadow = true;
+      // 主宅大廳
+      const mainH = 0.92;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.48, mainH, 1.18), stoneWall);
+      body.position.set(0, 0.16 + mainH / 2, -0.1);
       body.castShadow = true;
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.85, 0.54, 4), ironRoof);
+      body.receiveShadow = true;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.18, 0.62, 4), ironRoof);
       roof.rotation.y = Math.PI / 4;
-      roof.position.y = 0.2 + h + 0.26;
+      roof.scale.set(1.08, 1, 0.92);
+      roof.position.set(0, 0.16 + mainH + 0.3, -0.1);
       roof.castShadow = true;
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 0.07), woodMat);
-      door.position.set(0, 0.28, (w * 0.94) / 2 + 0.01);
-      grp.add(base, body, roof, door);
+      // 前庭門廊
+      const porch = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.38), stoneWall);
+      porch.position.set(0, 0.16 + 0.26, 0.62);
+      porch.castShadow = true;
+      const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.1, 0.44), ironRoof);
+      porchRoof.position.set(0, 0.16 + 0.55, 0.62);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.38, 0.06), darkWood);
+      door.position.set(0, 0.16 + 0.19, 0.82);
+      // 側翼角樓
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.24, 0.52), stoneWall);
+      tower.position.set(-0.56, 0.16 + 0.62, -0.52);
+      tower.castShadow = true;
+      const towerRoof = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.48, 4), ironRoof);
+      towerRoof.rotation.y = Math.PI / 4;
+      towerRoof.position.set(-0.56, 0.16 + 1.24 + 0.24, -0.52);
+      towerRoof.castShadow = true;
+      // 暖光窗戶
+      for (const [wx, wy, wz] of [[-0.46, 0.62, 0.5], [0.46, 0.62, 0.5], [-0.56, 1.1, -0.25], [0.46, 0.92, 0.5]]) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.05), winMat);
+        win.position.set(wx, wy, wz);
+        grp.add(win);
+      }
+      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.56, 0.2), stoneMat);
+      chim.position.set(0.48, 0.16 + mainH + 0.36, -0.42);
+      grp.add(base, body, roof, porch, porchRoof, door, tower, towerRoof, chim);
     } else if (type === 'bridge') {
       // 過河木橋（平鋪橋板＋兩側護欄＋水下橋墩）
       const deckMat = new THREE.MeshStandardMaterial({ color: 0xb67d47, roughness: 0.85, flatShading: true });
@@ -941,11 +1033,12 @@ window.Scene3D = (function () {
 
     const mesh =
       b.status === 'building' || b.status === 'demolishing'
-        ? createConstructionVisual(b.status, b.progress || 0)
+        ? createConstructionVisual(b.status, b.progress || 0, b)
         : createBuildingVisual(b.type, b.level || 1, b);
 
     const yBase = b.type === 'bridge' ? 0.02 : b.height;
     mesh.position.set(b.wx, yBase, b.wz);
+    mesh.rotation.y = (((b.rotation || 0) % 4 + 4) % 4) * (Math.PI / 2);
     mesh.traverse((child) => {
       if (child.isMesh) {
         child.userData = { kind: 'building', buildingId: b.id };
@@ -1135,6 +1228,102 @@ window.Scene3D = (function () {
       particleSystem.material.size = pSizes[seasonIdx];
       particleSystem.material.opacity = seasonIdx === 1 ? 0.35 : 0.85;
     }
+
+    applyTimeOfDay(currentDayProgress);
+  }
+
+  // 依據一天進度 (0..1) 動態切換黎明、白天、黃昏、夜晚的天空、太陽/月亮、星空與光影
+  const _tmpColA = new THREE.Color();
+  const _tmpColB = new THREE.Color();
+  const _nightSky = new THREE.Color(0x0f1a36);
+  const _nightFog = new THREE.Color(0x162447);
+  const _duskSky = new THREE.Color(0xf28b5b);
+  const _duskFog = new THREE.Color(0xe89872);
+  const _dawnSky = new THREE.Color(0xf7b999);
+  const _dawnFog = new THREE.Color(0xf5c8a8);
+  const _moonLightCol = new THREE.Color(0x9bbcff);
+  const _duskSunCol = new THREE.Color(0xff9b54);
+  const _nightHemiSky = new THREE.Color(0x2d4375);
+  const _nightHemiGround = new THREE.Color(0x1a2638);
+  const _nightOcean = new THREE.Color(0x183a54);
+
+  function applyTimeOfDay(dayProgress) {
+    if (!scene || !dirLight || !hemiLight) return;
+    const p = ((dayProgress % 1) + 1) % 1;
+    currentDayProgress = p;
+    const s = window.GAME_CONFIG.SEASONS[currentSeasonIdx] || window.GAME_CONFIG.SEASONS[0];
+
+    // 太陽高度角：p=0.04 日出、p=0.35 正午最高、p=0.66 日落、p=0.84 午夜最深
+    const sunAngle = (p - 0.04) * Math.PI * 2;
+    const sunY = Math.sin(sunAngle);
+    const sunX = Math.cos(sunAngle);
+
+    // 計算白晝權重 dayF、黃昏/黎明權重 twilightF、黑夜權重 nightF
+    const dayF = Math.max(0, Math.min(1, (sunY + 0.12) / 0.52));
+    const nightF = Math.max(0, Math.min(1, (-sunY - 0.05) / 0.42));
+    const twilightF = Math.max(0, 1 - Math.abs(sunY - 0.04) / 0.34);
+    const isDawn = sunX > 0;
+    currentNightFactor = nightF;
+
+    // 1. 天空與霧氣色彩漸變
+    _tmpColA.setHex(s.sky);
+    _tmpColB.copy(isDawn ? _dawnSky : _duskSky);
+    _tmpColA.lerp(_tmpColB, twilightF * 0.72);
+    _tmpColA.lerp(_nightSky, nightF * 0.94);
+    scene.background.copy(_tmpColA);
+
+    _tmpColA.setHex(s.fog);
+    _tmpColB.copy(isDawn ? _dawnFog : _duskFog);
+    _tmpColA.lerp(_tmpColB, twilightF * 0.68);
+    _tmpColA.lerp(_nightFog, nightF * 0.92);
+    scene.fog.color.copy(_tmpColA);
+
+    // 2. 海水隨天色變深
+    if (oceanMesh && oceanMesh.material) {
+      _tmpColA.setHex(s.water);
+      _tmpColA.lerp(_nightOcean, nightF * 0.72);
+      oceanMesh.material.color.copy(_tmpColA);
+    }
+
+    // 3. 太陽與月亮軌道位置
+    const orbitR = 54;
+    if (sunMesh) {
+      sunMesh.position.set(sunX * orbitR, sunY * orbitR * 0.85, -24);
+      sunMesh.visible = sunY > -0.18;
+      sunMesh.material.color.setHex(twilightF > 0.45 ? 0xffb35c : 0xfff0a8);
+    }
+    if (moonMesh) {
+      moonMesh.position.set(-sunX * orbitR, -sunY * orbitR * 0.85, -24);
+      moonMesh.visible = sunY < 0.16;
+    }
+
+    // 4. 星空透明度（入夜漸現）
+    if (starField && starField.material) {
+      starField.material.opacity = Math.max(0, (nightF - 0.15) / 0.85) * 0.9;
+    }
+
+    // 5. 方向光（白天由太陽照射，夜晚改由月亮冷光照射）
+    if (sunY >= 0) {
+      dirLight.position.set(sunX * 26, Math.max(6, sunY * 32), 14);
+      _tmpColA.setHex(s.sunColor).lerp(_duskSunCol, twilightF * 0.7);
+      dirLight.color.copy(_tmpColA);
+      dirLight.intensity = s.sunIntensity * (0.42 + 0.58 * dayF);
+    } else {
+      dirLight.position.set(-sunX * 24, Math.max(7, -sunY * 26), 14);
+      dirLight.color.copy(_moonLightCol);
+      dirLight.intensity = 0.28 + 0.18 * nightF;
+    }
+
+    // 6. 半球光與環境光
+    _tmpColA.setHex(s.hemiSky).lerp(_nightHemiSky, nightF * 0.85);
+    hemiLight.color.copy(_tmpColA);
+    _tmpColA.setHex(s.hemiGround).lerp(_nightHemiGround, nightF * 0.82);
+    hemiLight.groundColor.copy(_tmpColA);
+    hemiLight.intensity = 0.78 - nightF * 0.42;
+
+    if (ambientLight) {
+      ambientLight.intensity = 0.26 - nightF * 0.1;
+    }
   }
 
   function showRangeIndicator(wx, wz, y, radius, colorHex) {
@@ -1196,20 +1385,24 @@ window.Scene3D = (function () {
       const tile = it.tile;
       if (!tile) continue;
       const sz = it.areaSize || 1;
+      const bw = it.w || sz;
+      const bh = it.h || sz;
+      const rot = it.rotation || 0;
       let cx = tile.wx;
       let cz = tile.wz;
       let ch = tile.height;
-      if (sz > 1 && window.FoxSim) {
-        const fp = window.FoxSim.getFootprintTiles(tile, sz);
+      if ((bw > 1 || bh > 1) && window.FoxSim) {
+        const fp = window.FoxSim.getFootprintTiles(tile, sz, rot, ghostBuildingType);
         if (fp && fp.length) {
           cx = fp.reduce((s, t) => s + t.wx, 0) / fp.length;
           cz = fp.reduce((s, t) => s + t.wz, 0) / fp.length;
           ch = fp.reduce((s, t) => s + t.height, 0) / fp.length;
         }
       }
-      const w = sz * 0.94;
+      const wX = bw * 0.94;
+      const wZ = bh * 0.94;
       const h = it.state === 'ok' ? 0.28 : 0.14;
-      const geo = new THREE.BoxGeometry(w, h, w);
+      const geo = new THREE.BoxGeometry(wX, h, wZ);
       const mat = it.state === 'ok' ? matOk : it.state === 'nofund' ? matNoFund : matBad;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(cx, ch + h / 2 + 0.04, cz);
@@ -1242,7 +1435,7 @@ window.Scene3D = (function () {
     }
   }
 
-  function setPlacementGhost(buildingType, areaSize) {
+  function setPlacementGhost(buildingType, areaSize, rotation) {
     if (ghostMesh) {
       scene.remove(ghostMesh);
       ghostMesh = null;
@@ -1250,6 +1443,7 @@ window.Scene3D = (function () {
     cancelDragBuild(true);
     ghostBuildingType = buildingType || null;
     ghostAreaSize = areaSize || 1;
+    ghostRotation = ((rotation || 0) % 4 + 4) % 4;
     hideRangeIndicator();
     buildGridGroup.visible = !!buildingType;
     if (!buildingType) return;
@@ -1263,12 +1457,25 @@ window.Scene3D = (function () {
         c.material.opacity = 0.68;
       }
     });
+    // 正面方向指示箭頭（讓玩家旋轉時一眼看清設施朝向）
+    const def = window.GAME_CONFIG.BUILDINGS[buildingType];
+    const baseD = (def && def.scalableArea) ? ghostAreaSize : ((def && def.footprintH) || 1);
+    const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.92 });
+    const arrowCone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 4), arrowMat);
+    arrowCone.rotation.x = Math.PI / 2;
+    arrowCone.position.set(0, 0.16, baseD * 0.5 + 0.24);
+    ghostMesh.add(arrowCone);
+
+    ghostMesh.rotation.y = ghostRotation * (Math.PI / 2);
     ghostMesh.visible = false;
     scene.add(ghostMesh);
   }
 
-  function updatePlacementGhost(tile, isValid) {
+  function updatePlacementGhost(tile, isValid, rotation) {
     if (!ghostMesh) return;
+    if (typeof rotation === 'number') {
+      ghostRotation = ((rotation % 4) + 4) % 4;
+    }
     if (!tile) {
       ghostMesh.visible = false;
       hideRangeIndicator();
@@ -1279,18 +1486,22 @@ window.Scene3D = (function () {
     let gx = tile.wx;
     let gz = tile.wz;
     let gh = tile.height;
-    if (def && def.scalableArea && ghostAreaSize > 1 && window.FoxSim) {
-      const fp = window.FoxSim.getFootprintTiles(tile, ghostAreaSize);
-      if (fp && fp.length) {
-        gx = fp.reduce((s, t) => s + t.wx, 0) / fp.length;
-        gz = fp.reduce((s, t) => s + t.wz, 0) / fp.length;
-        gh = fp.reduce((s, t) => s + t.height, 0) / fp.length;
+    if (def && window.FoxSim) {
+      const dims = window.FoxSim.getFootprintDims(ghostBuildingType, ghostAreaSize, ghostRotation);
+      if (dims.w > 1 || dims.h > 1) {
+        const fp = window.FoxSim.getFootprintTiles(tile, ghostAreaSize, ghostRotation, ghostBuildingType);
+        if (fp && fp.length) {
+          gx = fp.reduce((s, t) => s + t.wx, 0) / fp.length;
+          gz = fp.reduce((s, t) => s + t.wz, 0) / fp.length;
+          gh = fp.reduce((s, t) => s + t.height, 0) / fp.length;
+        }
       }
     }
     ghostMesh.position.set(gx, gh + 0.02, gz);
+    ghostMesh.rotation.y = ghostRotation * (Math.PI / 2);
     const tint = isValid ? 0x62d96b : 0xf0544f;
     ghostMesh.traverse((c) => {
-      if (c.isMesh) {
+      if (c.isMesh && c.material && c.material.emissive) {
         c.material.emissive.setHex(tint);
         c.material.emissiveIntensity = 0.4;
       }
@@ -1514,8 +1725,13 @@ window.Scene3D = (function () {
     }
 
     for (const cf of campfireLights) {
-      cf.light.intensity = 1.0 + Math.sin(clockTime * 12) * 0.22;
+      const nightBoost = 1 + currentNightFactor * 0.9;
+      cf.light.intensity = (1.0 + Math.sin(clockTime * 12) * 0.22) * nightBoost;
       cf.flame.scale.y = 0.9 + Math.sin(clockTime * 14) * 0.16;
+    }
+
+    if (starField && currentNightFactor > 0.15) {
+      starField.rotation.y += dt * 0.008;
     }
 
     for (const blade of windmillBlades) {
@@ -1553,6 +1769,7 @@ window.Scene3D = (function () {
     removeBuildingMesh,
     syncFoxes,
     applySeason,
+    applyTimeOfDay,
     setPlacementGhost,
     updatePlacementGhost,
     updateBatchPreview,
