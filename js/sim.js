@@ -817,8 +817,9 @@ window.FoxSim = (function () {
     if (typeof radius === 'number') b.gatherRadius = radius;
     // 讓該設施的工人重新挑範圍內目標
     for (const w of getWorkersOf(b.id)) {
-      if (w.state === 'toResource') {
+      if (w.state === 'toResource' || w.state === 'toPlant' || w.state === 'planting_tree') {
         w.targetResId = null;
+        w.plantTileKey = null;
         w.state = 'idle';
       }
     }
@@ -1016,6 +1017,57 @@ window.FoxSim = (function () {
       if (Math.hypot(r.wx - cx, r.wz - cz) <= radius) count++;
     }
     return count;
+  }
+
+  function findPlantableTileInZone(cx, cz, radius, fox) {
+    const reserved = new Set();
+    for (const f of state.foxes) {
+      if (f.id !== fox.id && f.plantTileKey) reserved.add(f.plantTileKey);
+    }
+    const candidates = [];
+    for (const t of island.tiles) {
+      if (t.terrain !== 'grass' || !t.buildable || t.buildingId || t.resourceId) continue;
+      if (Math.hypot(t.wx - cx, t.wz - cz) > radius) continue;
+      const key = `${t.gx},${t.gz}`;
+      if (reserved.has(key)) continue;
+      if (fox && !canFoxReach(fox, t.wx, t.wz, true)) continue;
+      candidates.push(t);
+    }
+    if (!candidates.length) return null;
+    // 優先挑選離中心適中且隨機分布的空草地，避免全部擠在邊緣
+    candidates.sort((a, b) => Math.hypot(a.wx - cx, a.wz - cz) - Math.hypot(b.wx - cx, b.wz - cz));
+    const pool = candidates.slice(0, Math.min(6, candidates.length));
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function updateSaplings(dt) {
+    if (!island || !state) return;
+    const foresterDef = window.GAME_CONFIG.BUILDINGS.forester;
+    const growTime = (foresterDef && foresterDef.saplingGrowTime) || 22;
+    const seasonMult = state.seasonIdx === 3 ? 0.7 : 1.0;
+    let maturedAny = false;
+    for (const r of island.resources) {
+      if (r.type !== 'sapling' || r.amount <= 0) continue;
+      r.growth = (r.growth || 0) + (dt * seasonMult) / growTime;
+      if (r.growth >= 1) {
+        r.type = 'tree';
+        r.subtype = Math.random() < 0.55 ? 'pine' : 'oak';
+        r.amount = 16;
+        r.maxAmount = 16;
+        r.growth = 1;
+        r.scale = 0.92 + Math.random() * 0.22;
+        window.Scene3D.removeResourceMesh(r.id);
+        window.Scene3D.addResourceMesh(r);
+        maturedAny = true;
+      } else {
+        const sc = 0.72 + r.growth * 0.58;
+        r.scale = sc;
+        if (window.Scene3D.setResourceScale) {
+          window.Scene3D.setResourceScale(r.id, sc);
+        }
+      }
+    }
+    if (maturedAny) notifyDirty();
   }
 
   function findNearestBuilding(wx, wz, filterFn, fox) {
@@ -1236,6 +1288,99 @@ window.FoxSim = (function () {
           }
         }
 
+        // 造林伐木場：先種樹苗 → 等樹長大 → 砍伐運回倉庫 → 砍完自動補種
+        if (b.type === 'forester') {
+          const zcx = typeof b.gatherCenterX === 'number' ? b.gatherCenterX : b.wx;
+          const zcz = typeof b.gatherCenterZ === 'number' ? b.gatherCenterZ : b.wz;
+          const zRad = b.gatherRadius || def.gatherRadius || 3.0;
+
+          if (fox.state === 'toPlant') {
+            const tile = fox.plantTileKey ? island.tileMap.get(fox.plantTileKey) : null;
+            if (!tile || !tile.buildable || tile.buildingId || tile.resourceId) {
+              fox.plantTileKey = null;
+              fox.state = 'idle';
+              continue;
+            }
+            const mv = moveFoxToward(fox, tile.wx, tile.wz, dt, moveSpeed, true);
+            if (mv === 'arrived') {
+              fox.state = 'planting_tree';
+              fox.workTimer = 2.2 / effectiveWorkRate;
+            } else if (mv === 'blocked') {
+              fox.plantTileKey = null;
+              fox.state = 'idle';
+            }
+            continue;
+          } else if (fox.state === 'planting_tree') {
+            fox.isMoving = false;
+            fox.energy = Math.max(0, fox.energy - dt * 4.0);
+            fox.workTimer -= dt;
+            if (fox.workTimer <= 0) {
+              const tile = fox.plantTileKey ? island.tileMap.get(fox.plantTileKey) : null;
+              if (tile && tile.terrain === 'grass' && tile.buildable && !tile.buildingId && !tile.resourceId) {
+                const sap = {
+                  id: island.nextResourceId(),
+                  type: 'sapling',
+                  subtype: 'sapling',
+                  gx: tile.gx,
+                  gz: tile.gz,
+                  wx: tile.wx,
+                  wz: tile.wz,
+                  height: tile.height,
+                  amount: 1,
+                  maxAmount: 1,
+                  growth: 0,
+                  scale: 0.72,
+                  plantedByForester: true
+                };
+                tile.resourceId = sap.id;
+                tile.buildable = false;
+                island.resources.push(sap);
+                window.Scene3D.addResourceMesh(sap);
+                b.needReplant = false;
+                notifyDirty();
+              }
+              fox.plantTileKey = null;
+              fox.state = 'idle';
+            }
+            continue;
+          } else if (fox.state === 'idle') {
+            const matureCount = countResourcesInRadius(zcx, zcz, ['tree'], zRad);
+            const saplingCount = countResourcesInRadius(zcx, zcz, ['sapling'], zRad);
+            const targetForest = Math.max(5, Math.min(18, Math.round(zRad * zRad * 0.85)));
+            const needMoreTrees = matureCount + saplingCount < targetForest;
+            const shouldPlantFirst = needMoreTrees && (matureCount === 0 || saplingCount < 2 || b.needReplant);
+
+            if (shouldPlantFirst) {
+              const spot = findPlantableTileInZone(zcx, zcz, zRad, fox);
+              if (spot) {
+                fox.plantTileKey = `${spot.gx},${spot.gz}`;
+                fox.state = 'toPlant';
+                continue;
+              }
+            }
+
+            const matureTree = findNearestResourceInZone(zcx, zcz, ['tree'], zRad, fox);
+            if (matureTree) {
+              fox.targetResId = matureTree.id;
+              fox.state = 'toResource';
+              continue;
+            }
+
+            if (needMoreTrees) {
+              const spot = findPlantableTileInZone(zcx, zcz, zRad, fox);
+              if (spot) {
+                fox.plantTileKey = `${spot.gx},${spot.gz}`;
+                fox.state = 'toPlant';
+                continue;
+              }
+            }
+
+            wanderAround(fox, zcx, zcz, dt, moveSpeed * 0.5);
+            continue;
+          }
+          // toResource / harvesting / toWarehouse 共用下方標準伐木搬運流程
+        }
+
         if (fox.state === 'idle') {
           if (def.resourceTypes || def.resourceType) {
             const types = def.resourceTypes || [def.resourceType];
@@ -1299,6 +1444,9 @@ window.FoxSim = (function () {
                   if (tile) {
                     tile.resourceId = null;
                     tile.buildable = tile.terrain === 'grass' || tile.terrain === 'sand';
+                  }
+                  if (b.type === 'forester' && res.type === 'tree') {
+                    b.needReplant = true;
                   }
                 }
               } else {
@@ -1732,6 +1880,7 @@ window.FoxSim = (function () {
     for (let i = 0; i < steps; i++) {
       updateFoxes(subDt);
     }
+    updateSaplings(simDt);
 
     state.dayProgress += simDt / window.GAME_CONFIG.SECONDS_PER_DAY;
     while (state.dayProgress >= 1 && !state.ended) {
@@ -1747,7 +1896,21 @@ window.FoxSim = (function () {
     const cleanFoxes = state.foxes.map((f) => ({ ...f, path: null }));
     const payload = {
       state: { ...state, foxes: cleanFoxes },
-      islandResources: island.resources.map((r) => ({ id: r.id, amount: r.amount, subtype: r.subtype, type: r.type }))
+      islandResources: island.resources.map((r) => ({
+        id: r.id,
+        amount: r.amount,
+        maxAmount: r.maxAmount,
+        subtype: r.subtype,
+        type: r.type,
+        gx: r.gx,
+        gz: r.gz,
+        wx: r.wx,
+        wz: r.wz,
+        height: r.height,
+        scale: r.scale,
+        growth: r.growth,
+        plantedByForester: r.plantedByForester
+      }))
     };
     localStorage.setItem(window.GAME_CONFIG.SAVE_KEY, JSON.stringify(payload));
     toast('💾 進度已存檔！下次開啟可繼續遊玩。');
@@ -1770,11 +1933,16 @@ window.FoxSim = (function () {
       pathVersion = 1;
 
       const resMap = new Map(payload.islandResources.map((x) => [x.id, x]));
+      const existingIds = new Set();
       for (const r of island.resources) {
+        existingIds.add(r.id);
         const saved = resMap.get(r.id);
         if (saved) {
           r.amount = saved.amount;
+          if (saved.type) r.type = saved.type;
           if (saved.subtype) r.subtype = saved.subtype;
+          if (typeof saved.growth === 'number') r.growth = saved.growth;
+          if (typeof saved.scale === 'number') r.scale = saved.scale;
         }
         if (r.amount <= 0) {
           const t = island.tileMap.get(`${r.gx},${r.gz}`);
@@ -1785,6 +1953,31 @@ window.FoxSim = (function () {
         }
       }
       island.resources = island.resources.filter((r) => r.amount > 0);
+      // 還原動態種植或季節新長出的資源（如造林伐木場種下的樹苗與大樹）
+      for (const saved of payload.islandResources) {
+        if (existingIds.has(saved.id) || !saved.amount || saved.amount <= 0) continue;
+        if (typeof saved.gx !== 'number' || typeof saved.gz !== 'number') continue;
+        const t = island.tileMap.get(`${saved.gx},${saved.gz}`);
+        if (!t || t.buildingId || t.resourceId) continue;
+        const restored = {
+          id: saved.id,
+          type: saved.type,
+          subtype: saved.subtype,
+          gx: saved.gx,
+          gz: saved.gz,
+          wx: typeof saved.wx === 'number' ? saved.wx : t.wx,
+          wz: typeof saved.wz === 'number' ? saved.wz : t.wz,
+          height: typeof saved.height === 'number' ? saved.height : t.height,
+          amount: saved.amount,
+          maxAmount: saved.maxAmount || saved.amount,
+          scale: saved.scale || 1,
+          growth: saved.growth,
+          plantedByForester: !!saved.plantedByForester
+        };
+        t.resourceId = restored.id;
+        t.buildable = false;
+        island.resources.push(restored);
+      }
 
       if (!state.resources.flour) state.resources.flour = 0;
       if (!state.discoveredSeeds) state.discoveredSeeds = window.GAME_CONFIG.SEASONAL_PLANTS.spring.map((p) => p.id);
@@ -1854,7 +2047,21 @@ window.FoxSim = (function () {
     }));
     return {
       state: { ...state, foxes: cleanFoxes },
-      islandResources: island.resources.map((r) => ({ id: r.id, amount: r.amount, subtype: r.subtype, type: r.type }))
+      islandResources: island.resources.map((r) => ({
+        id: r.id,
+        amount: r.amount,
+        maxAmount: r.maxAmount,
+        subtype: r.subtype,
+        type: r.type,
+        gx: r.gx,
+        gz: r.gz,
+        wx: r.wx,
+        wz: r.wz,
+        height: r.height,
+        scale: r.scale,
+        growth: r.growth,
+        plantedByForester: r.plantedByForester
+      }))
     };
   }
 
@@ -1901,9 +2108,10 @@ window.FoxSim = (function () {
       window.Scene3D.applySeason(state.seasonIdx);
       window.Scene3D.buildIsland(island);
     } else {
-      // 增量同步資源
+      // 增量同步資源（含造林伐木場新種樹苗與成熟大樹）
       const resMap = new Map((payload.islandResources || []).map((x) => [x.id, x]));
       const nextRes = [];
+      const seenResIds = new Set();
       for (const r of island.resources) {
         const saved = resMap.get(r.id);
         if (!saved || saved.amount <= 0) {
@@ -1914,9 +2122,46 @@ window.FoxSim = (function () {
           }
           window.Scene3D.removeResourceMesh(r.id);
         } else {
+          seenResIds.add(r.id);
+          const typeChanged = saved.type && saved.type !== r.type;
           r.amount = saved.amount;
+          if (saved.type) r.type = saved.type;
+          if (saved.subtype) r.subtype = saved.subtype;
+          if (typeof saved.growth === 'number') r.growth = saved.growth;
+          if (typeof saved.scale === 'number') r.scale = saved.scale;
+          if (typeChanged) {
+            window.Scene3D.removeResourceMesh(r.id);
+            window.Scene3D.addResourceMesh(r);
+          } else if (r.type === 'sapling' && typeof r.scale === 'number' && window.Scene3D.setResourceScale) {
+            window.Scene3D.setResourceScale(r.id, r.scale);
+          }
           nextRes.push(r);
         }
+      }
+      for (const saved of payload.islandResources || []) {
+        if (seenResIds.has(saved.id) || !saved.amount || saved.amount <= 0) continue;
+        if (typeof saved.gx !== 'number' || typeof saved.gz !== 'number') continue;
+        const t = island.tileMap.get(`${saved.gx},${saved.gz}`);
+        if (!t || t.buildingId || t.resourceId) continue;
+        const added = {
+          id: saved.id,
+          type: saved.type,
+          subtype: saved.subtype,
+          gx: saved.gx,
+          gz: saved.gz,
+          wx: typeof saved.wx === 'number' ? saved.wx : t.wx,
+          wz: typeof saved.wz === 'number' ? saved.wz : t.wz,
+          height: typeof saved.height === 'number' ? saved.height : t.height,
+          amount: saved.amount,
+          maxAmount: saved.maxAmount || saved.amount,
+          scale: saved.scale || 1,
+          growth: saved.growth,
+          plantedByForester: !!saved.plantedByForester
+        };
+        t.resourceId = added.id;
+        t.buildable = false;
+        nextRes.push(added);
+        window.Scene3D.addResourceMesh(added);
       }
       island.resources = nextRes;
 

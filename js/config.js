@@ -334,6 +334,25 @@ window.GAME_CONFIG = {
       yieldPerTrip: 4,
       requireNear: null
     },
+    forester: {
+      id: 'forester',
+      name: '造林伐木場',
+      icon: '🌲',
+      desc: '自動種樹＋伐木！會在範圍內空地先種下樹苗，等長成大樹後再砍伐，砍完自動補種，木材生生不息。',
+      cost: { wood: 12, clay: 4 },
+      buildTime: 8,
+      demolishTime: 5,
+      maxWorkers: 3,
+      gatherRadius: 3.0,
+      gatherColor: 0x2f9e44,
+      resourceTypes: ['tree'],
+      resourceType: 'tree',
+      produces: 'wood',
+      yieldPerTrip: 4,
+      autoPlant: true,
+      saplingGrowTime: 22,
+      requireNear: null
+    },
     mine: {
       id: 'mine',
       name: '採礦洞',

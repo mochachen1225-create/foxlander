@@ -489,6 +489,26 @@ window.Scene3D = (function () {
         flower.position.set(0, 0.44, 0);
         grp.add(flower);
       }
+    } else if (res.type === 'sapling') {
+      // 造林伐木場種下的小樹苗（會隨成長進度放大，成熟後變大樹）
+      const mound = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.22, 0.06, 6),
+        new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.95, flatShading: true })
+      );
+      mound.position.y = 0.03;
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.05, 0.28, 5),
+        new THREE.MeshStandardMaterial({ color: 0x8a5e3c, roughness: 0.9, flatShading: true })
+      );
+      trunk.position.y = 0.17;
+      trunk.castShadow = true;
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x74c655, roughness: 0.78, flatShading: true });
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 6), leafMat);
+      crown.position.y = 0.4;
+      crown.castShadow = true;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.2, 6), new THREE.MeshStandardMaterial({ color: 0x95de64, roughness: 0.75, flatShading: true }));
+      tip.position.y = 0.56;
+      grp.add(mound, trunk, crown, tip);
     }
 
     grp.userData = { kind: 'resource', resourceId: res.id };
@@ -501,6 +521,13 @@ window.Scene3D = (function () {
     if (m) {
       resourceGroup.remove(m);
       resourceMeshes.delete(resId);
+    }
+  }
+
+  function setResourceScale(resId, scale) {
+    const m = resourceMeshes.get(resId);
+    if (m) {
+      m.scale.setScalar(scale);
     }
   }
 
@@ -626,6 +653,37 @@ window.Scene3D = (function () {
         const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.46, 6), darkWood);
         log.rotation.z = Math.PI / 2;
         log.position.set(0.22, 0.07 + (i === 2 ? 0.1 : 0), 0.22 + (i % 2) * 0.14);
+        grp.add(log);
+      }
+    } else if (type === 'forester') {
+      const greenRoof = new THREE.MeshStandardMaterial({ color: 0x3e8c47, roughness: 0.72, flatShading: true });
+      const shed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.44, 0.5), woodMat);
+      shed.position.set(-0.14, 0.22, -0.14);
+      shed.castShadow = true;
+      grp.add(shed);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.32, 4), greenRoof);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.set(-0.14, 0.59, -0.14);
+      roof.castShadow = true;
+      grp.add(roof);
+      // 育苗槽＋小樹苗
+      const planter = new THREE.Mesh(
+        new THREE.BoxGeometry(0.38, 0.1, 0.26),
+        new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.92 })
+      );
+      planter.position.set(0.22, 0.05, -0.18);
+      grp.add(planter);
+      const sproutMat = new THREE.MeshStandardMaterial({ color: 0x74c655, roughness: 0.75, flatShading: true });
+      for (let i = 0; i < 3; i++) {
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 5), sproutMat);
+        sp.position.set(0.12 + i * 0.1, 0.18, -0.18);
+        grp.add(sp);
+      }
+      // 堆疊圓木
+      for (let i = 0; i < 3; i++) {
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.42, 6), darkWood);
+        log.rotation.z = Math.PI / 2;
+        log.position.set(0.18, 0.065 + (i === 2 ? 0.095 : 0), 0.22 + (i % 2) * 0.13);
         grp.add(log);
       }
     } else if (type === 'mine') {
@@ -1859,6 +1917,7 @@ window.Scene3D = (function () {
     buildIsland,
     addResourceMesh,
     removeResourceMesh,
+    setResourceScale,
     addOrUpdateBuildingMesh,
     removeBuildingMesh,
     syncFoxes,

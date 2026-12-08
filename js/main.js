@@ -816,18 +816,24 @@
         const zRad = b.gatherRadius || def.gatherRadius;
         const types = def.resourceTypes || [def.resourceType];
         const inRange = window.FoxSim.countResourcesInRadius(zcx, zcz, types, zRad);
+        const saplingInRange = b.type === 'forester' ? window.FoxSim.countResourcesInRadius(zcx, zcz, ['sapling'], zRad) : 0;
         const targetLabel =
           b.type === 'forager'
             ? '果樹與果叢'
-            : b.type === 'lumber'
+            : b.type === 'lumber' || b.type === 'forester'
             ? '樹木'
             : b.type === 'mine'
             ? '礦脈'
             : '黏土堆';
+        const rangeTitle = b.type === 'forester' ? `🌲 造林與伐木範圍（半徑 ${zRad} 格）` : `📍 採集範圍（半徑 ${zRad} 格）`;
+        const rangeDesc =
+          b.type === 'forester'
+            ? `範圍內成熟樹木：<strong>${inRange}</strong> 棵｜成長中樹苗：<strong>${saplingInRange}</strong> 棵（先種再砍，砍完自動補種）`
+            : `範圍內可採集${targetLabel}：<strong>${inRange}</strong> 處（僅採集此區內）`;
         html += `
           <div class="zone-box">
-            <div style="font-size:12px;font-weight:700;color:#24527a">📍 採集範圍（半徑 ${zRad} 格）</div>
-            <div style="font-size:12px;color:#4a6b8a;margin-top:2px">範圍內可採集${targetLabel}：<strong>${inRange}</strong> 處（僅採集此區內）</div>
+            <div style="font-size:12px;font-weight:700;color:#24527a">${rangeTitle}</div>
+            <div style="font-size:12px;color:#4a6b8a;margin-top:2px">${rangeDesc}</div>
             <div class="zone-radius-row">
               ${window.GAME_CONFIG.GATHER_RADIUS_OPTIONS.map(
                 (opt) =>
