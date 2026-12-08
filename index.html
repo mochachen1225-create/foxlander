@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Foxylinders｜狐狸孤島求生</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+</head>
+<body>
+  <!-- 3D 畫布容器 -->
+  <div id="canvas-wrap"></div>
+
+  <!-- 開局主選單 -->
+  <div id="start-screen" class="overlay-screen">
+    <div class="start-card">
+      <div class="brand-badge">🦊 3D 四季孤島求生模擬</div>
+      <h1 class="game-title">Foxylinders</h1>
+      <p class="game-subtitle">帶領一群小狐狸在隨機孤島上採集、建村、繁衍，撐過春夏秋冬！</p>
+
+      <!-- 模式切換 -->
+      <div class="mode-tabs" role="tablist">
+        <button class="mode-tab active" data-mode="endless" type="button">∞ 無限模式</button>
+        <button class="mode-tab" data-mode="goal" type="button">🏆 目標模式</button>
+      </div>
+
+      <!-- 無限模式設定 -->
+      <div id="endless-options" class="setup-box">
+        <div class="option-row">
+          <label>難易度（影響初始物資與嚴冬）</label>
+          <div class="pill-group" id="diff-group">
+            <button type="button" class="pill" data-val="easy">簡單</button>
+            <button type="button" class="pill active" data-val="normal">普通</button>
+            <button type="button" class="pill" data-val="hard">困難</button>
+          </div>
+        </div>
+        <div class="option-row">
+          <label>島嶼大小</label>
+          <div class="pill-group" id="size-group">
+            <button type="button" class="pill" data-val="small">小島</button>
+            <button type="button" class="pill active" data-val="medium">中島</button>
+            <button type="button" class="pill" data-val="large">大島</button>
+          </div>
+        </div>
+        <p class="hint-text">無限制時間與目標，全員死亡即結束，可隨時存檔並挑戰全成就。</p>
+      </div>
+
+      <!-- 目標模式設定 -->
+      <div id="goal-options" class="setup-box hidden">
+        <div class="level-list" id="goal-level-list">
+          <button type="button" class="level-card active" data-level="0">
+            <div class="level-top"><strong>關卡 1：微風試煉島</strong><span class="tag-easy">生存 15 天</span></div>
+            <div class="level-desc">物資充裕的小島，熟悉採集、蓋屋與迎來第一隻小狐狸。</div>
+          </button>
+          <button type="button" class="level-card" data-level="1">
+            <div class="level-top"><strong>關卡 2：四季拓荒島</strong><span class="tag-normal">生存 30 天</span></div>
+            <div class="level-desc">經歷完整春夏秋冬！冬天農田會結霜，需要倉庫存糧與漁屋。</div>
+          </button>
+          <button type="button" class="level-card" data-level="2">
+            <div class="level-top"><strong>關卡 3：極寒孤島</strong><span class="tag-hard">生存 50 天</span></div>
+            <div class="level-desc">物資緊繃的大島，考驗資源配置、礦洞開發與世代交替。</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="start-actions">
+        <button id="btn-start-new" class="btn-primary" type="button">🏝️ 踏上新孤島</button>
+        <button id="btn-continue-save" class="btn-secondary hidden" type="button">💾 繼續上次存檔</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 遊戲內 HUD -->
+  <div id="game-hud" class="hidden">
+    <!-- 頂部資源與狀態列 -->
+    <header class="top-bar">
+      <div class="hud-group brand-mini">
+        <span class="season-pill" id="hud-season">🌸 春天</span>
+        <span class="day-text" id="hud-day">第 1 天</span>
+        <span class="goal-badge hidden" id="hud-goal">目標：15 天</span>
+      </div>
+
+      <div class="hud-group resources-bar">
+        <div class="res-item" title="食物（狐狸每天都要吃飯）"><span>🍎</span><strong id="res-food">0</strong></div>
+        <div class="res-item" title="木材（伐木場採集）"><span>🪵</span><strong id="res-wood">0</strong></div>
+        <div class="res-item" title="石頭（採礦洞採集）"><span>🪨</span><strong id="res-stone">0</strong></div>
+        <div class="res-item" title="鐵礦（採礦洞採集）"><span>⛓️</span><strong id="res-iron">0</strong></div>
+        <div class="res-item" title="銅礦（採礦洞採集）"><span>🟠</span><strong id="res-copper">0</strong></div>
+        <div class="res-item" title="黏土（黏土場採集）"><span>🧱</span><strong id="res-clay">0</strong></div>
+        <div class="res-item storage-item" title="倉庫總儲存容量（建造或升級倉庫可增加）">
+          <span>📦</span><strong id="res-storage">0/120</strong>
+        </div>
+      </div>
+
+      <div class="hud-group colony-bar">
+        <button id="btn-open-foxes" class="stat-btn" type="button" title="查看所有狐狸名單">
+          🦊 <strong id="hud-pop">5</strong>/<span id="hud-housing">6</span>
+        </button>
+        <div class="stat-pill" title="全島平均幸福度（幸福度高＋吃飽會延長壽命）">
+          😊 <strong id="hud-happy">80%</strong>
+        </div>
+      </div>
+
+      <div class="hud-group controls-bar">
+        <div class="speed-group">
+          <button type="button" class="speed-btn" data-speed="0" title="暫停">⏸</button>
+          <button type="button" class="speed-btn active" data-speed="1" title="正常速度">1x</button>
+          <button type="button" class="speed-btn" data-speed="2" title="2倍速">2x</button>
+          <button type="button" class="speed-btn" data-speed="3" title="3倍速">3x</button>
+        </div>
+        <button id="btn-open-ach" class="icon-btn" type="button" title="成就">🏆</button>
+        <button id="btn-save" class="icon-btn" type="button" title="存檔">💾</button>
+        <button id="btn-menu" class="icon-btn" type="button" title="主選單">☰</button>
+      </div>
+    </header>
+
+    <!-- 放置模式提示條 -->
+    <div id="build-banner" class="build-banner hidden">
+      <span id="build-banner-text">點擊島嶼平地放置建築（右鍵或按 ESC 取消）</span>
+      <button id="btn-cancel-build" type="button">取消</button>
+    </div>
+
+    <!-- 左上角事件紀錄 -->
+    <aside class="event-log" id="event-log"></aside>
+
+    <!-- 右側檢查面板（點建築或點狐狸時出現） -->
+    <aside id="inspector-panel" class="side-panel hidden">
+      <div class="panel-header">
+        <h3 id="inspector-title">設施資訊</h3>
+        <button id="btn-close-inspector" class="close-x" type="button">✕</button>
+      </div>
+      <div id="inspector-body" class="panel-body"></div>
+    </aside>
+
+    <!-- 鏡頭輔助按鈕（方便筆電觸控板操作） -->
+    <div class="camera-controls">
+      <button id="cam-rot-l" type="button" title="向左旋轉視角">⟲</button>
+      <button id="cam-rot-r" type="button" title="向右旋轉視角">⟳</button>
+      <button id="cam-zoom-in" type="button" title="放大">＋</button>
+      <button id="cam-zoom-out" type="button" title="縮小">－</button>
+      <button id="cam-reset" type="button" title="重設視角">🎯</button>
+    </div>
+
+    <!-- 底部建造列 -->
+    <footer class="bottom-dock">
+      <div class="dock-scroll" id="build-dock"></div>
+    </footer>
+  </div>
+
+  <!-- 狐狸名冊彈窗 -->
+  <div id="fox-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="panel-header">
+        <h3>🦊 孤島狐狸名冊</h3>
+        <button class="close-x" data-close-modal="fox-modal" type="button">✕</button>
+      </div>
+      <div class="modal-sub">孩童不工作但會吃飯｜青少年工作量 50%｜成年 100% 且住房子可生小狐狸｜老年不工作但會吃飯</div>
+      <div id="fox-list-body" class="fox-list-grid"></div>
+    </div>
+  </div>
+
+  <!-- 成就彈窗 -->
+  <div id="ach-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h3>🏆 孤島成就</h3>
+        <button class="close-x" data-close-modal="ach-modal" type="button">✕</button>
+      </div>
+      <div id="ach-list-body" class="ach-list"></div>
+    </div>
+  </div>
+
+  <!-- 結局彈窗（勝利 / 全員死亡） -->
+  <div id="end-modal" class="modal-backdrop hidden">
+    <div class="modal-card end-card">
+      <div id="end-icon" class="end-icon">🏆</div>
+      <h2 id="end-title">生存成功！</h2>
+      <p id="end-desc"></p>
+      <div id="end-stats" class="end-stats"></div>
+      <div class="start-actions">
+        <button id="btn-end-continue" class="btn-secondary hidden" type="button">轉為無限模式繼續玩</button>
+        <button id="btn-end-restart" class="btn-primary" type="button">回到主選單</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 浮動 Toast 提示 -->
+  <div id="toast-container"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/island.js"></script>
+  <script src="js/scene3d.js"></script>
+  <script src="js/sim.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
