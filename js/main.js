@@ -13,6 +13,7 @@
   let activeAreaSize = 1;
   let activeRotation = 0; // 0:0°, 1:90°, 2:180°, 3:270°
   let lastHoverTile = null;
+  let pendingTouchTile = null;
   let batchDrawEnabled = false;
   let rezoneBuildingId = null; // 正在重新設定採集範圍中心的建築 ID
   let inspectedEntity = null; // { kind: 'building'|'fox', id }
@@ -350,6 +351,7 @@
   function closeAllOverlays() {
     cancelBuildMode();
     closeInspector();
+    setMobileDockOpen(false);
     document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
     const chatBar = $('net-chat-bar');
     if (chatBar) chatBar.classList.add('hidden');
@@ -460,7 +462,11 @@
       return;
     }
     activeBuildType = type;
+    pendingTouchTile = null;
+    setMobileDockOpen(false);
     closeInspector();
+    const confirmBtn = $('btn-confirm-build');
+    if (confirmBtn) confirmBtn.classList.add('hidden');
     document.querySelectorAll('.build-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.type === type);
     });
@@ -511,16 +517,30 @@
     window.Scene3D.setPlacementGhost(null);
   }
 
+  function setMobileDockOpen(open) {
+    const dock = $('bottom-dock');
+    const fab = $('btn-mobile-build-toggle');
+    if (!dock || !fab) return;
+    const next = !!open;
+    dock.classList.toggle('mobile-open', next);
+    fab.classList.toggle('dock-opened', next);
+    fab.setAttribute('aria-expanded', next ? 'true' : 'false');
+    if (next) closeInspector();
+  }
+
   function cancelBuildMode() {
     activeBuildType = null;
     activeAreaSize = 1;
     activeRotation = 0;
     lastHoverTile = null;
+    pendingTouchTile = null;
     batchDrawEnabled = false;
     rezoneBuildingId = null;
     document.querySelectorAll('.build-btn').forEach((b) => b.classList.remove('active'));
     $('build-banner').classList.add('hidden');
     $('orchard-size-picker').classList.add('hidden');
+    const confirmBtn = $('btn-confirm-build');
+    if (confirmBtn) confirmBtn.classList.add('hidden');
     const batchBtn = $('btn-toggle-batch');
     if (batchBtn) batchBtn.classList.remove('active');
     window.Scene3D.setBatchDrawMode(false);
@@ -594,7 +614,33 @@
     window.Scene3D.updatePlacementGhost(tile, valid, activeRotation);
   }
 
-  function handleTileClick(tile) {
+  function commitPlaceBuildingOnTile(tile) {
+    if (!activeBuildType || !tile) return;
+    const cost = window.FoxSim.getScaledCost(activeBuildType, activeAreaSize);
+    if (!window.FoxSim.canAfford(cost)) {
+      showToast('物資不足，無法建造目前圈選的範圍！');
+      return;
+    }
+    if (!window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize, activeRotation)) {
+      const def = window.GAME_CONFIG.BUILDINGS[activeBuildType];
+      showToast(
+        def.placeOn === 'river'
+          ? '木橋必須架設在河道格子上！'
+          : '這裡不能建造（請選足夠大的平坦空地，避開懸崖與河流；可按旋轉調整方向）'
+      );
+      return;
+    }
+    const built = dispatchAction(
+      { kind: 'placeBuilding', type: activeBuildType, gx: tile.gx, gz: tile.gz, areaSize: activeAreaSize, rotation: activeRotation },
+      () => window.FoxSim.placeBuilding(activeBuildType, tile, { areaSize: activeAreaSize, rotation: activeRotation })
+    );
+    if (built) {
+      cancelBuildMode();
+      if (built && built.id) openInspector({ kind: 'building', id: built.id });
+    }
+  }
+
+  function handleTileClick(tile, pointerType) {
     if (rezoneBuildingId && tile) {
       const targetId = rezoneBuildingId;
       dispatchAction(
@@ -608,28 +654,26 @@
       return;
     }
     if (!activeBuildType) return;
-    const cost = window.FoxSim.getScaledCost(activeBuildType, activeAreaSize);
-    if (!window.FoxSim.canAfford(cost)) {
-      showToast('物資不足，無法建造目前圈選的範圍！');
-      return;
+
+    // 手機觸控：先點一下預覽位置，再點「✅ 確認建造」或同格點第二次才正式建造（防誤觸）
+    if (pointerType === 'touch') {
+      const sameTile = pendingTouchTile && pendingTouchTile.gx === tile.gx && pendingTouchTile.gz === tile.gz;
+      if (!sameTile) {
+        pendingTouchTile = tile;
+        lastHoverTile = tile;
+        const valid = window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize, activeRotation);
+        window.Scene3D.updatePlacementGhost(tile, valid, activeRotation);
+        const confirmBtn = $('btn-confirm-build');
+        if (confirmBtn) confirmBtn.classList.remove('hidden');
+        const def = window.GAME_CONFIG.BUILDINGS[activeBuildType];
+        $('build-banner-text').textContent = valid
+          ? `📍 已預覽「${def.icon} ${def.name}」— 點「✅ 確認建造」或再點同格完成建造`
+          : `⚠️ 此格無法放置「${def.icon} ${def.name}」，請點其他綠色空地或旋轉面向`;
+        return;
+      }
     }
-    if (!window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize, activeRotation)) {
-      const def = window.GAME_CONFIG.BUILDINGS[activeBuildType];
-      showToast(
-        def.placeOn === 'river'
-          ? '木橋必須架設在河道格子上！'
-          : '這裡不能建造（請選足夠大的平坦空地，避開懸崖與河流；按 R 可旋轉方向）'
-      );
-      return;
-    }
-    const built = dispatchAction(
-      { kind: 'placeBuilding', type: activeBuildType, gx: tile.gx, gz: tile.gz, areaSize: activeAreaSize, rotation: activeRotation },
-      () => window.FoxSim.placeBuilding(activeBuildType, tile, { areaSize: activeAreaSize, rotation: activeRotation })
-    );
-    if (built) {
-      cancelBuildMode();
-      if (built && built.id) openInspector({ kind: 'building', id: built.id });
-    }
+
+    commitPlaceBuildingOnTile(tile);
   }
 
   function handleEntityClick(ud) {
@@ -647,6 +691,7 @@
 
   function openInspector(ent) {
     inspectedEntity = ent;
+    setMobileDockOpen(false);
     $('inspector-panel').classList.remove('hidden');
     refreshInspector();
   }
@@ -1069,6 +1114,39 @@
   function bindHudControls() {
     $('btn-cancel-build').addEventListener('click', cancelBuildMode);
     $('btn-close-inspector').addEventListener('click', closeInspector);
+
+    const confirmBuildBtn = $('btn-confirm-build');
+    if (confirmBuildBtn) {
+      confirmBuildBtn.addEventListener('click', () => {
+        if (pendingTouchTile) commitPlaceBuildingOnTile(pendingTouchTile);
+      });
+    }
+
+    const mobileBuildBtn = $('btn-mobile-build-toggle');
+    if (mobileBuildBtn) {
+      mobileBuildBtn.addEventListener('click', () => {
+        const dock = $('bottom-dock');
+        const isOpen = dock && dock.classList.contains('mobile-open');
+        setMobileDockOpen(!isOpen);
+      });
+    }
+
+    const closeMobileDockBtn = $('btn-close-mobile-dock');
+    if (closeMobileDockBtn) {
+      closeMobileDockBtn.addEventListener('click', () => setMobileDockOpen(false));
+    }
+
+    const mobileCamBtn = $('btn-mobile-cam-toggle');
+    if (mobileCamBtn) {
+      mobileCamBtn.addEventListener('click', () => {
+        const camCtrl = document.querySelector('.camera-controls');
+        if (!camCtrl) return;
+        const next = !camCtrl.classList.contains('mobile-open');
+        camCtrl.classList.toggle('mobile-open', next);
+        mobileCamBtn.classList.toggle('active', next);
+        mobileCamBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+      });
+    }
 
     const rotateBtn = $('btn-rotate-build');
     if (rotateBtn) {

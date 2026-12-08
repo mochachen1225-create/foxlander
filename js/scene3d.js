@@ -133,6 +133,10 @@ window.Scene3D = (function () {
     createSkyCelestials();
     bindInputEvents(renderer.domElement);
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', () => {
+      setTimeout(onResize, 120);
+      setTimeout(onResize, 320);
+    });
   }
 
   function createSkyCelestials() {
@@ -1567,7 +1571,46 @@ window.Scene3D = (function () {
   function bindInputEvents(dom) {
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    const activePointers = new Map();
+    const pinchState = { active: false, prevDist: 0, prevMidX: 0, prevMidY: 0 };
+    let suppressNextClick = false;
+
+    function getTwoPointerMetrics() {
+      const pts = Array.from(activePointers.values());
+      if (pts.length < 2) return null;
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      return {
+        dist: Math.hypot(dx, dy),
+        midX: (pts[0].x + pts[1].x) * 0.5,
+        midY: (pts[0].y + pts[1].y) * 0.5
+      };
+    }
+
     dom.addEventListener('pointerdown', (e) => {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+
+      // 雙指觸控：縮放＋平移（同時取消單指旋轉與長按框選）
+      if (activePointers.size >= 2) {
+        if (dragBuild.timer) {
+          clearTimeout(dragBuild.timer);
+          dragBuild.timer = null;
+        }
+        if (dragBuild.active) cancelDragBuild(false);
+        camState.isDragging = false;
+        camState.isPanning = false;
+        suppressNextClick = true;
+        const m = getTwoPointerMetrics();
+        if (m) {
+          pinchState.active = true;
+          pinchState.prevDist = m.dist;
+          pinchState.prevMidX = m.midX;
+          pinchState.prevMidY = m.midY;
+        }
+        return;
+      }
+
+      suppressNextClick = false;
       camState.lastX = e.clientX;
       camState.lastY = e.clientY;
       camState.movedDist = 0;
@@ -1582,7 +1625,7 @@ window.Scene3D = (function () {
         return;
       }
 
-      if (e.button === 0) {
+      if (e.button === 0 || e.pointerType === 'touch') {
         // 建造模式下支援「長按 220ms 拖曳畫大格」或「開啟畫大格開關／按住 Alt/Ctrl 直接拖曳」
         if (ghostBuildingType) {
           const startTile = pickTerrainTile(e.clientX, e.clientY);
@@ -1603,7 +1646,7 @@ window.Scene3D = (function () {
             if (dragBuild.timer) clearTimeout(dragBuild.timer);
             dragBuild.timer = setTimeout(() => {
               dragBuild.timer = null;
-              if (camState.isDragging && camState.movedDist < 8 && ghostBuildingType && dragBuild.startTile) {
+              if (camState.isDragging && camState.movedDist < 10 && ghostBuildingType && dragBuild.startTile && !pinchState.active) {
                 camState.isDragging = false;
                 dragBuild.active = true;
                 if (ghostMesh) ghostMesh.visible = false;
@@ -1618,6 +1661,35 @@ window.Scene3D = (function () {
     });
 
     window.addEventListener('pointermove', (e) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+      }
+
+      if (pinchState.active && activePointers.size >= 2) {
+        const m = getTwoPointerMetrics();
+        if (m) {
+          const deltaDist = pinchState.prevDist - m.dist;
+          const midDx = m.midX - pinchState.prevMidX;
+          const midDy = m.midY - pinchState.prevMidY;
+          pinchState.prevDist = m.dist;
+          pinchState.prevMidX = m.midX;
+          pinchState.prevMidY = m.midY;
+
+          if (Math.abs(deltaDist) > 0.4) {
+            zoomCamera(deltaDist * 0.065);
+          }
+          const speed = camState.distance * 0.0016;
+          const right = new THREE.Vector3(Math.cos(camState.yaw), 0, -Math.sin(camState.yaw));
+          const forward = new THREE.Vector3(-Math.sin(camState.yaw), 0, -Math.cos(camState.yaw));
+          camState.target.addScaledVector(right, -midDx * speed);
+          camState.target.addScaledVector(forward, midDy * speed);
+          camState.target.x = Math.max(-14, Math.min(14, camState.target.x));
+          camState.target.z = Math.max(-14, Math.min(14, camState.target.z));
+          updateCameraTransform();
+        }
+        return;
+      }
+
       const dx = e.clientX - camState.lastX;
       const dy = e.clientY - camState.lastY;
       camState.lastX = e.clientX;
@@ -1634,7 +1706,7 @@ window.Scene3D = (function () {
 
       if (camState.isDragging) {
         camState.movedDist += Math.hypot(dx, dy);
-        if (dragBuild.timer && camState.movedDist >= 8) {
+        if (dragBuild.timer && camState.movedDist >= 10) {
           clearTimeout(dragBuild.timer);
           dragBuild.timer = null;
           dragBuild.startTile = null;
@@ -1652,30 +1724,49 @@ window.Scene3D = (function () {
         camState.target.x = Math.max(-14, Math.min(14, camState.target.x));
         camState.target.z = Math.max(-14, Math.min(14, camState.target.z));
         updateCameraTransform();
-      } else if (onTileHoverCb) {
+      } else if (onTileHoverCb && e.pointerType !== 'touch') {
         onTileHoverCb(pickTerrainTile(e.clientX, e.clientY));
       }
     });
 
-    window.addEventListener('pointerup', (e) => {
+    function handlePointerEnd(e, isCancel) {
+      activePointers.delete(e.pointerId);
+
+      if (pinchState.active) {
+        if (activePointers.size < 2) {
+          pinchState.active = false;
+          const remaining = Array.from(activePointers.values())[0];
+          if (remaining) {
+            camState.lastX = remaining.x;
+            camState.lastY = remaining.y;
+          }
+        }
+        if (activePointers.size === 0) {
+          camState.isDragging = false;
+          camState.isPanning = false;
+        }
+        return;
+      }
+
       if (dragBuild.timer) {
         clearTimeout(dragBuild.timer);
         dragBuild.timer = null;
       }
-      if (dragBuild.active && e.button === 0) {
+      if (dragBuild.active && (e.button === 0 || e.pointerType === 'touch')) {
         const sTile = dragBuild.startTile;
         const eTile = dragBuild.endTile || sTile;
         dragBuild.active = false;
         dragBuild.startTile = null;
         dragBuild.endTile = null;
         clearBatchPreview();
-        if (sTile && eTile && onDragBuildCommitCb) {
+        if (!isCancel && sTile && eTile && onDragBuildCommitCb) {
           onDragBuildCommitCb(sTile, eTile);
         }
         return;
       }
 
-      const wasClick = camState.movedDist < 6 && e.button === 0 && camState.isDragging;
+      const clickThreshold = e.pointerType === 'touch' ? 12 : 6;
+      const wasClick = !isCancel && !suppressNextClick && camState.movedDist < clickThreshold && (e.button === 0 || e.pointerType === 'touch') && camState.isDragging;
       camState.isDragging = false;
       camState.isPanning = false;
       if (!wasClick) return;
@@ -1689,8 +1780,11 @@ window.Scene3D = (function () {
       }
 
       const tile = pickTerrainTile(e.clientX, e.clientY);
-      if (tile && onTileClickCb) onTileClickCb(tile);
-    });
+      if (tile && onTileClickCb) onTileClickCb(tile, e.pointerType);
+    }
+
+    window.addEventListener('pointerup', (e) => handlePointerEnd(e, false));
+    window.addEventListener('pointercancel', (e) => handlePointerEnd(e, true));
 
     dom.addEventListener(
       'wheel',

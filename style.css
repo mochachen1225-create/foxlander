@@ -19,6 +19,13 @@
 * {
   box-sizing: border-box;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 html, body {
@@ -26,7 +33,9 @@ html, body {
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
   color: var(--text);
   background: #77c6d8;
@@ -40,12 +49,14 @@ html, body {
   position: fixed;
   inset: 0;
   z-index: 1;
+  touch-action: none;
 }
 
 #canvas-wrap canvas {
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 /* ===== 開局選單 ===== */
@@ -1404,4 +1415,494 @@ html, body {
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+
+/* ===== v1.6.0 新增：手機直屏 / 橫屏自適應、收合式建造抽屜與 PWA 全螢幕安全區 ===== */
+.mobile-build-fab,
+.mobile-cam-fab,
+.dock-mobile-head {
+  display: none;
+}
+
+.confirm-build-btn {
+  background: #43a047 !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  box-shadow: 0 2px 8px rgba(67, 160, 71, 0.35);
+}
+
+/* 手機模式（窄螢幕直屏，或矮螢幕觸控橫屏） */
+@media (max-width: 900px), (max-height: 540px) and (pointer: coarse) {
+  .overlay-screen {
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+
+  .start-card {
+    padding: 18px 16px;
+    border-radius: 20px;
+    max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .game-title {
+    font-size: 30px;
+  }
+
+  .game-subtitle {
+    margin: 6px 0 14px;
+    font-size: 13px;
+  }
+
+  .mode-tabs {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    padding: 4px;
+    margin-bottom: 12px;
+  }
+
+  .mode-tab {
+    padding: 8px 6px;
+    font-size: 13px;
+  }
+
+  .setup-box {
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+
+  /* 頂部 HUD 精簡與安全區 */
+  .top-bar {
+    top: calc(8px + env(safe-area-inset-top));
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    gap: 6px;
+    justify-content: flex-start;
+  }
+
+  .hud-group {
+    padding: 4px 8px;
+    gap: 5px;
+    border-radius: 12px;
+    border-width: 1.5px;
+  }
+
+  .brand-mini {
+    order: 1;
+  }
+
+  .colony-bar {
+    order: 2;
+  }
+
+  .controls-bar {
+    order: 3;
+    margin-left: auto;
+  }
+
+  .two-player-bar,
+  .net-status-bar {
+    order: 4;
+  }
+
+  .resources-bar {
+    order: 5;
+    width: 100%;
+    gap: 10px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .resources-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .res-item {
+    flex: 0 0 auto;
+    font-size: 12px;
+    gap: 3px;
+  }
+
+  .res-item strong {
+    font-size: 13px;
+  }
+
+  .season-pill,
+  .day-text {
+    font-size: 12px;
+  }
+
+  .season-pill {
+    padding: 2px 7px;
+  }
+
+  .stat-btn,
+  .stat-pill {
+    padding: 4px 7px;
+    font-size: 12px;
+  }
+
+  .speed-group {
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .speed-btn {
+    padding: 4px 6px;
+    font-size: 11px;
+    min-width: 24px;
+  }
+
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+  }
+
+  /* 建造提示條自適應換行 */
+  .build-banner {
+    top: auto;
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    left: calc(10px + env(safe-area-inset-left));
+    right: calc(10px + env(safe-area-inset-right));
+    transform: none;
+    border-radius: 16px;
+    padding: 8px 12px;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+    font-size: 12px;
+    z-index: 22;
+  }
+
+  .build-banner #build-banner-text {
+    width: 100%;
+    text-align: center;
+    line-height: 1.35;
+  }
+
+  .build-banner button {
+    padding: 6px 11px;
+    font-size: 12px;
+  }
+
+  /* 手機平時收成一顆「🔨 建造」浮動按鈕 */
+  .mobile-build-fab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    z-index: 20;
+    border: 2px solid #fff3e2;
+    background: linear-gradient(135deg, #ef7e38, #d65b1a);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 800;
+    padding: 11px 22px;
+    border-radius: 999px;
+    box-shadow: 0 8px 22px rgba(96, 42, 12, 0.34);
+    cursor: pointer;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+  }
+
+  .mobile-build-fab:active {
+    transform: translateX(-50%) scale(0.95);
+  }
+
+  .mobile-build-fab.dock-opened {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-50%) translateY(12px);
+  }
+
+  /* 手機預設隱藏十字視角鍵，改由右下小圓鈕切換 */
+  .mobile-cam-fab {
+    display: grid;
+    place-items: center;
+    position: fixed;
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    z-index: 20;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    border: 2px solid #dfd0b3;
+    background: var(--cream-soft);
+    color: var(--wood-dark);
+    font-size: 18px;
+    box-shadow: 0 6px 16px rgba(48, 32, 16, 0.22);
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+  }
+
+  .mobile-cam-fab.active {
+    background: var(--fox);
+    color: #fff;
+    border-color: #fff3e2;
+  }
+
+  .camera-controls {
+    display: none;
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    z-index: 21;
+  }
+
+  .camera-controls.mobile-open {
+    display: flex;
+  }
+
+  /* 手機建造列改為展開式底部抽屜 */
+  .bottom-dock {
+    display: none;
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    transform: none;
+    max-width: none;
+    padding: 8px 10px 10px;
+    border-radius: 18px;
+    z-index: 24;
+  }
+
+  .bottom-dock.mobile-open {
+    display: block;
+    animation: mobileSheetUp 0.2s ease;
+  }
+
+  @keyframes mobileSheetUp {
+    from { opacity: 0; transform: translateY(18px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .dock-mobile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 7px;
+    padding: 0 2px;
+  }
+
+  .dock-mobile-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--wood-dark);
+  }
+
+  .dock-scroll {
+    gap: 7px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .dock-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .build-btn {
+    min-width: 76px;
+    padding: 7px 6px;
+  }
+
+  /* 事件紀錄縮小並只保留最新 2 則 */
+  .event-log {
+    left: calc(10px + env(safe-area-inset-left));
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    width: min(230px, 62vw);
+    gap: 4px;
+  }
+
+  .event-log .log-entry {
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+
+  .event-log .log-entry:nth-last-child(n+3) {
+    display: none;
+  }
+
+  /* 直屏：資訊面板改為底部抽屜（單手拇指操作） */
+  .side-panel {
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    top: auto;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    width: auto;
+    max-height: 46dvh;
+    border-radius: 20px 20px 16px 16px;
+    z-index: 25;
+  }
+
+  /* 雙人快捷聊天 */
+  .net-chat-bar {
+    left: calc(10px + env(safe-area-inset-left));
+    right: calc(10px + env(safe-area-inset-right));
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    width: auto;
+    max-width: 340px;
+  }
+
+  /* Toast 避開上方兩行 HUD */
+  #toast-container {
+    top: calc(96px + env(safe-area-inset-top));
+    width: calc(100vw - 24px);
+    align-items: center;
+  }
+
+  .toast {
+    font-size: 12px;
+    padding: 7px 14px;
+    text-align: center;
+  }
+
+  .modal-card {
+    max-height: calc(100dvh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .fox-list-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    padding: 10px;
+    gap: 8px;
+  }
+}
+
+/* 極窄直屏手機微調 */
+@media (max-width: 480px) {
+  .shape-badge {
+    display: none;
+  }
+
+  .controls-bar .speed-btn[data-speed="8"],
+  .controls-bar .speed-btn[data-speed="16"] {
+    padding: 4px 4px;
+  }
+}
+
+/* 手機橫屏（矮螢幕橫向遊玩）：壓薄頂部列、資訊面板靠右、留出最大 3D 視野 */
+@media (max-height: 540px) and (orientation: landscape) {
+  .start-card {
+    width: min(680px, 94vw);
+    padding: 14px 18px;
+  }
+
+  .game-title {
+    font-size: 26px;
+  }
+
+  .game-subtitle {
+    margin: 4px 0 10px;
+    font-size: 12px;
+  }
+
+  .top-bar {
+    top: calc(5px + env(safe-area-inset-top));
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    flex-wrap: nowrap;
+    gap: 5px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .top-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hud-group {
+    flex: 0 0 auto;
+    padding: 3px 7px;
+    border-radius: 10px;
+  }
+
+  .resources-bar {
+    order: 2;
+    width: auto;
+    max-width: 38vw;
+    gap: 7px;
+  }
+
+  .colony-bar {
+    order: 3;
+  }
+
+  .controls-bar {
+    order: 4;
+    margin-left: auto;
+  }
+
+  .mobile-build-fab {
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    padding: 8px 18px;
+    font-size: 13px;
+  }
+
+  .mobile-cam-fab {
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .bottom-dock {
+    bottom: calc(6px + env(safe-area-inset-bottom));
+    padding: 6px 8px 7px;
+  }
+
+  .dock-mobile-head {
+    margin-bottom: 5px;
+  }
+
+  .build-btn {
+    min-width: 70px;
+    padding: 5px 6px;
+  }
+
+  .build-btn .b-icon {
+    font-size: 18px;
+  }
+
+  .build-btn .b-name {
+    font-size: 11px;
+  }
+
+  .build-banner {
+    bottom: calc(52px + env(safe-area-inset-bottom));
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .build-banner #build-banner-text {
+    width: auto;
+    max-width: 48vw;
+    text-align: left;
+  }
+
+  /* 橫屏：資訊面板維持靠右，不擋島嶼中心 */
+  .side-panel {
+    left: auto;
+    right: calc(8px + env(safe-area-inset-right));
+    top: calc(46px + env(safe-area-inset-top));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    width: 260px;
+    max-height: calc(100dvh - 56px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    border-radius: 14px;
+  }
+
+  .event-log {
+    bottom: calc(50px + env(safe-area-inset-bottom));
+    width: 210px;
+  }
+
+  .event-log .log-entry:nth-last-child(n+2) {
+    display: none;
+  }
+
+  #toast-container {
+    top: calc(48px + env(safe-area-inset-top));
+  }
 }

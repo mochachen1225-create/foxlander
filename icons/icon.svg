@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8bd6e6"/>
+      <stop offset="100%" stop-color="#4ba7bd"/>
+    </linearGradient>
+    <linearGradient id="fox" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2833d"/>
+      <stop offset="100%" stop-color="#d45a1a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#sky)"/>
+  <!-- Sun -->
+  <circle cx="396" cy="116" r="44" fill="#fff2b2" opacity="0.92"/>
+  <!-- Island base -->
+  <ellipse cx="256" cy="398" rx="196" ry="64" fill="#e9c88b"/>
+  <ellipse cx="256" cy="378" rx="164" ry="50" fill="#6ea458"/>
+  <!-- Fox ears -->
+  <polygon points="154,230 176,120 232,196" fill="#d45a1a"/>
+  <polygon points="170,214 182,144 216,194" fill="#fce4c6"/>
+  <polygon points="358,230 336,120 280,196" fill="#d45a1a"/>
+  <polygon points="342,214 330,144 296,194" fill="#fce4c6"/>
+  <!-- Fox head -->
+  <polygon points="136,244 256,174 376,244 336,348 256,374 176,348" fill="url(#fox)"/>
+  <!-- White cheeks -->
+  <polygon points="136,244 210,300 256,374 176,348" fill="#fbf6eb"/>
+  <polygon points="376,244 302,300 256,374 336,348" fill="#fbf6eb"/>
+  <!-- Eyes -->
+  <circle cx="206" cy="270" r="14" fill="#3d2a1d"/>
+  <circle cx="211" cy="265" r="4.5" fill="#ffffff"/>
+  <circle cx="306" cy="270" r="14" fill="#3d2a1d"/>
+  <circle cx="311" cy="265" r="4.5" fill="#ffffff"/>
+  <!-- Nose -->
+  <polygon points="238,320 274,320 256,342" fill="#3d2a1d"/>
+</svg>

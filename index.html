@@ -2,8 +2,16 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#77c6d8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Foxylinders" />
   <title>Foxylinders｜狐狸孤島求生</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 </head>
@@ -187,6 +195,7 @@
       <div id="orchard-size-picker" class="orchard-size-picker hidden"></div>
       <button id="btn-rotate-build" class="batch-toggle-btn" type="button" title="旋轉設施面向（快捷鍵 R）">🔄 旋轉 (R) 0°</button>
       <button id="btn-toggle-batch" class="batch-toggle-btn" type="button" title="開啟後直接左鍵拖曳畫一大格；未開啟也可長按 0.22 秒後拖曳">📐 畫大格</button>
+      <button id="btn-confirm-build" class="confirm-build-btn hidden" type="button">✅ 確認建造</button>
       <button id="btn-cancel-build" type="button">取消</button>
     </div>
 
@@ -235,8 +244,18 @@
       </div>
     </div>
 
+    <!-- 手機版浮動按鈕：展開建造列 / 展開視角鍵（電腦版自動隱藏） -->
+    <button id="btn-mobile-build-toggle" class="mobile-build-fab" type="button" aria-expanded="false">
+      <span>🔨</span><span>建造</span>
+    </button>
+    <button id="btn-mobile-cam-toggle" class="mobile-cam-fab" type="button" title="顯示或隱藏視角方向鍵" aria-expanded="false">🎥</button>
+
     <!-- 底部建造列 -->
-    <footer class="bottom-dock">
+    <footer class="bottom-dock" id="bottom-dock">
+      <div class="dock-mobile-head">
+        <span class="dock-mobile-title">🔨 選擇要建造的設施</span>
+        <button id="btn-close-mobile-dock" class="close-x" type="button" aria-label="收起建造列">✕</button>
+      </div>
       <div class="dock-scroll" id="build-dock"></div>
     </footer>
   </div>

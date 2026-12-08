@@ -1,0 +1,31 @@
+{
+  "name": "Foxylinders｜狐狸孤島求生",
+  "short_name": "Foxylinders",
+  "description": "暖色低多邊形 3D 四季孤島求生模擬遊戲，支援電腦與手機橫直屏遊玩。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#77c6d8",
+  "theme_color": "#77c6d8",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
