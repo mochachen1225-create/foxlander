@@ -51,6 +51,8 @@ window.FoxSim = (function () {
       energy: 100,
       isSick: false,
       hasShelter: false,
+      homeBuildingId: null,
+      autoAssignHome: true,
       sleepingOutside: false,
       jobBuildingId: null,
       state: 'idle',
@@ -111,7 +113,8 @@ window.FoxSim = (function () {
       }
     }
 
-    island = window.IslandGenerator.generate(sizeKey, options.seed);
+    const requestedShape = options.shapeKey || 'random';
+    island = window.IslandGenerator.generate(sizeKey, options.seed, requestedShape);
     const diffCfg = cfg.DIFFICULTIES[difficulty] || cfg.DIFFICULTIES.normal;
     pathVersion = 1;
 
@@ -121,6 +124,8 @@ window.FoxSim = (function () {
       activePlayer: 1,
       difficulty,
       sizeKey,
+      shapeKey: island.shapeKey,
+      shapeLabel: island.shapeLabel,
       targetDays,
       levelName,
       seed: island.seed,
@@ -183,12 +188,12 @@ window.FoxSim = (function () {
 
     if (mode === 'two_player') {
       log(
-        `👥 雙人模式開始（${levelName}）！島上尚無任何建築，請 P1（橘狐）與 P2（藍狐）按 Tab 切換並從零開始建設！`,
+        `👥 雙人模式開始（${levelName}｜地圖：${island.shapeLabel}）！請 P1（橘狐）與 P2（藍狐）按 Tab 切換並從零開始建設！`,
         'good'
       );
     } else {
       log(
-        '🏝️ 5 隻小狐狸空手登陸荒島！島上尚無建築，目前只能露宿外面，快蓋房子、設採集範圍並架橋過河吧！',
+        `🏝️ 5 隻小狐狸登陸「${island.shapeLabel}」！島上尚無建築，快蓋房子並指定入住、設採集範圍並架橋過河吧！`,
         'good'
       );
     }
@@ -360,36 +365,121 @@ window.FoxSim = (function () {
     return cap;
   }
 
+  function getHouseCapacity(b) {
+    if (!b) return 0;
+    const def = window.GAME_CONFIG.BUILDINGS[b.type];
+    if (!def || !def.isHouse) return 0;
+    if (typeof def.housingCapacity === 'number') return def.housingCapacity;
+    return (def.housingByLevel && def.housingByLevel[b.level || 1]) || 3;
+  }
+
+  function getResidentsOf(buildingId) {
+    if (!state) return [];
+    return state.foxes.filter((f) => f.homeBuildingId === buildingId);
+  }
+
   function getHousingCapacity(owner) {
     let cap = 0;
     for (const b of state.buildings) {
       const def = window.GAME_CONFIG.BUILDINGS[b.type];
       if (def && def.isHouse && b.status === 'active') {
         if (!isTwoPlayerVersus() || !owner || b.owner === owner) {
-          cap += (def.housingByLevel && def.housingByLevel[b.level]) || 3;
+          cap += getHouseCapacity(b);
         }
       }
     }
     return cap;
   }
 
-  // 依據房子容量分配入住名額（超過容量的狐狸沒有房間，會露宿外面）
+  // 依據每間房子的人數上限整理入住名單（保留玩家手動指定，不超過每屋人數限制）
   function assignShelterSlots() {
     if (!state) return;
-    if (isTwoPlayerVersus()) {
-      for (const owner of [1, 2]) {
-        const cap = getHousingCapacity(owner);
-        const list = state.foxes.filter((f) => f.owner === owner);
-        list.forEach((f, idx) => {
-          f.hasShelter = idx < cap;
-        });
+    const activeHouses = state.buildings.filter((b) => {
+      const d = window.GAME_CONFIG.BUILDINGS[b.type];
+      return d && d.isHouse && b.status === 'active';
+    });
+    const houseMap = new Map(activeHouses.map((h) => [h.id, h]));
+    const countMap = new Map(activeHouses.map((h) => [h.id, 0]));
+
+    // 1. 先驗證已指定入住的狐狸（不得超出該屋人數上限）
+    for (const f of state.foxes) {
+      if (f.homeBuildingId != null) {
+        const h = houseMap.get(f.homeBuildingId);
+        const ownerOk = !h ? false : !isTwoPlayerVersus() || h.owner === f.owner;
+        if (!h || !ownerOk) {
+          f.homeBuildingId = null;
+        } else {
+          const cur = countMap.get(h.id) || 0;
+          const cap = getHouseCapacity(h);
+          if (cur < cap) {
+            countMap.set(h.id, cur + 1);
+          } else {
+            f.homeBuildingId = null;
+          }
+        }
       }
-    } else {
-      const cap = getHousingCapacity();
-      state.foxes.forEach((f, idx) => {
-        f.hasShelter = idx < cap;
-      });
     }
+
+    // 2. 尚未入住且允許自動分配的狐狸，依空床位自動安排入住（手動移出的不會被自動塞回）
+    for (const f of state.foxes) {
+      if (f.homeBuildingId == null && f.autoAssignHome !== false) {
+        const available = activeHouses.find((h) => {
+          if (isTwoPlayerVersus() && h.owner !== f.owner) return false;
+          return (countMap.get(h.id) || 0) < getHouseCapacity(h);
+        });
+        if (available) {
+          f.homeBuildingId = available.id;
+          countMap.set(available.id, (countMap.get(available.id) || 0) + 1);
+        }
+      }
+      f.hasShelter = f.homeBuildingId != null;
+    }
+  }
+
+  // 手動指定某隻狐狸入住某間房子（嚴格不可超過房子限制人數）
+  function assignResident(buildingId, foxId) {
+    if (!state) return false;
+    const b = state.buildings.find((x) => x.id === buildingId);
+    const fox = state.foxes.find((x) => x.id === foxId);
+    if (!b || !fox) return false;
+    const def = window.GAME_CONFIG.BUILDINGS[b.type];
+    if (!def || !def.isHouse || b.status !== 'active') {
+      toast('房子尚未完工，無法指定入住！');
+      return false;
+    }
+    if (isTwoPlayerVersus() && b.owner !== fox.owner) {
+      toast('只能指定同隊狐狸入住自己的房子！');
+      return false;
+    }
+    if (fox.homeBuildingId === b.id) return true;
+
+    const cap = getHouseCapacity(b);
+    const current = getResidentsOf(b.id);
+    if (current.length >= cap) {
+      toast(`🚫 「${def.name}」已達居住上限（${current.length}/${cap} 隻），不可超過人數限制！`);
+      return false;
+    }
+
+    fox.homeBuildingId = b.id;
+    fox.hasShelter = true;
+    fox.autoAssignHome = true;
+    log(`🏠 已指定「${fox.name}」入住「${def.name} #${b.id}」（${current.length + 1}/${cap}）。`, 'good');
+    checkAchievements();
+    notifyDirty();
+    return true;
+  }
+
+  // 將指定狐狸移出房子（會改為露宿，直到再次指定入住）
+  function removeResident(buildingId, foxId) {
+    if (!state) return false;
+    const fox = state.foxes.find((x) => x.id === foxId);
+    if (!fox || fox.homeBuildingId !== buildingId) return false;
+    fox.homeBuildingId = null;
+    fox.hasShelter = false;
+    fox.autoAssignHome = false;
+    log(`⛺ 已將「${fox.name}」移出房子，目前改為露宿外面。`, 'warn');
+    notifyDirty();
+    return true;
   }
 
   function getAverageHappiness(owner) {
@@ -573,7 +663,7 @@ window.FoxSim = (function () {
     state.buildings.push(b);
     window.Scene3D.addOrUpdateBuildingMesh(b);
 
-    if (!isFree) {
+    if (!isFree && !(options && options.silentLog)) {
       const autoAssigned = assignWorker(b.id, true);
       const areaLabel = def.scalableArea ? `（${areaSize}×${areaSize}）` : '';
       const pTag = isTwoPlayer() ? `[P${owner}] ` : '';
@@ -582,8 +672,111 @@ window.FoxSim = (function () {
         'good'
       );
       notifyDirty();
+    } else if (!isFree) {
+      assignWorker(b.id, true);
     }
     return b;
+  }
+
+  // 計算長按拖曳「畫一大格」的批次建造計畫（不扣除資源，僅預覽）
+  function computeBatchPlan(type, startTile, endTile, areaSize, owner) {
+    if (!state || !island || !startTile || !endTile) {
+      return { width: 0, height: 0, items: [], buildableTiles: [], totalCost: {}, affordableCount: 0, totalValidTerrain: 0 };
+    }
+    const def = window.GAME_CONFIG.BUILDINGS[type];
+    const sz = def && def.scalableArea ? areaSize || 1 : 1;
+    const step = Math.max(1, sz);
+    const pOwner = owner || state.activePlayer || 1;
+    const unitCost = getScaledCost(type, sz);
+
+    const minX = Math.min(startTile.gx, endTile.gx);
+    const maxX = Math.max(startTile.gx, endTile.gx);
+    const minZ = Math.min(startTile.gz, endTile.gz);
+    const maxZ = Math.max(startTile.gz, endTile.gz);
+
+    const width = Math.floor((maxX - minX) / step) + 1;
+    const height = Math.floor((maxZ - minZ) / step) + 1;
+
+    const bucket = getResBucket(pOwner);
+    const rem = { ...bucket };
+    const totalCost = {};
+    const items = [];
+    const buildableTiles = [];
+    let affordableCount = 0;
+    let totalValidTerrain = 0;
+    const MAX_BATCH = 64;
+
+    for (let gx = minX; gx <= maxX; gx += step) {
+      for (let gz = minZ; gz <= maxZ; gz += step) {
+        if (items.length >= MAX_BATCH) break;
+        const t = island.tileMap.get(`${gx},${gz}`);
+        if (!t) continue;
+        const okTerrain = canPlaceBuilding(type, t, sz);
+        if (!okTerrain) {
+          items.push({ tile: t, state: 'invalid', areaSize: sz });
+          continue;
+        }
+        totalValidTerrain++;
+        let enough = true;
+        for (const [k, v] of Object.entries(unitCost)) {
+          if ((rem[k] || 0) < v) {
+            enough = false;
+            break;
+          }
+        }
+        if (enough) {
+          for (const [k, v] of Object.entries(unitCost)) {
+            rem[k] = (rem[k] || 0) - v;
+            totalCost[k] = (totalCost[k] || 0) + v;
+          }
+          affordableCount++;
+          buildableTiles.push(t);
+          items.push({ tile: t, state: 'ok', areaSize: sz });
+        } else {
+          items.push({ tile: t, state: 'nofund', areaSize: sz });
+        }
+      }
+      if (items.length >= MAX_BATCH) break;
+    }
+
+    return {
+      width,
+      height,
+      items,
+      buildableTiles,
+      totalCost,
+      affordableCount,
+      totalValidTerrain
+    };
+  }
+
+  // 批次建造多個連續設施（支援長按畫大格與雙人聯機同步）
+  function placeBuildingBatch(type, tileCoords, options) {
+    if (!state || !island || !Array.isArray(tileCoords) || !tileCoords.length) return [];
+    const def = window.GAME_CONFIG.BUILDINGS[type];
+    if (!def) return [];
+    const sz = def.scalableArea ? (options && options.areaSize) || 1 : 1;
+    const owner = (options && options.owner) || state.activePlayer || 1;
+    const built = [];
+    for (const coord of tileCoords) {
+      const tile = island.tileMap.get(`${coord.gx},${coord.gz}`);
+      if (!tile) continue;
+      if (!canPlaceBuilding(type, tile, sz)) continue;
+      const cost = getScaledCost(type, sz);
+      if (!canAfford(cost, owner)) break;
+      const b = placeBuildingInternal(type, tile, false, { areaSize: sz, owner, silentLog: true });
+      if (b) built.push(b);
+    }
+    if (built.length > 0) {
+      const areaLabel = def.scalableArea ? `（${sz}×${sz}）` : '';
+      const pTag = isTwoPlayer() ? `[P${owner}] ` : '';
+      log(`${pTag}📐 批次建造「${def.icon} ${def.name}${areaLabel}」× ${built.length} 座！`, 'good');
+      if (window.Scene3D && window.Scene3D.refreshBuildGridColors) {
+        window.Scene3D.refreshBuildGridColors(type);
+      }
+      notifyDirty();
+    }
+    return built;
   }
 
   function setGatherZone(buildingId, wx, wz, radius) {
@@ -609,6 +802,10 @@ window.FoxSim = (function () {
     const b = state.buildings.find((x) => x.id === buildingId);
     if (!b || b.status !== 'active') return false;
     const def = window.GAME_CONFIG.BUILDINGS[b.type];
+    if (def.isHouse) {
+      toast('🏠 房子無法原地升級裝修！請先拆除舊屋，再建造高階住宅設施。');
+      return false;
+    }
     if (!def.upgradeCosts || b.level >= 3) return false;
     const cost = def.upgradeCosts[b.level + 1];
     if (!cost || !canAfford(cost, b.owner)) {
@@ -667,12 +864,18 @@ window.FoxSim = (function () {
 
     if (paid.wood) addResource('wood', Math.max(1, Math.floor(paid.wood * 0.5)), b.owner);
     if (paid.stone) addResource('stone', Math.max(1, Math.floor(paid.stone * 0.5)), b.owner);
+    if (paid.iron) addResource('iron', Math.max(1, Math.floor(paid.iron * 0.5)), b.owner);
+    if (paid.copper) addResource('copper', Math.max(1, Math.floor(paid.copper * 0.5)), b.owner);
     if (paid.clay) addResource('clay', Math.max(1, Math.floor(paid.clay * 0.5)), b.owner);
 
     for (const f of state.foxes) {
       if (f.jobBuildingId === b.id) {
         f.jobBuildingId = null;
         f.state = 'idle';
+      }
+      if (f.homeBuildingId === b.id) {
+        f.homeBuildingId = null;
+        f.hasShelter = false;
       }
     }
     const occupied = b.tiles && b.tiles.length ? b.tiles : [{ gx: b.gx, gz: b.gz }];
@@ -830,18 +1033,15 @@ window.FoxSim = (function () {
       }
 
       if (fox.state === 'resting') {
-        // 只有分配到房間床位且房子可到達的狐狸能進房睡，其餘直接睡在外面！
-        const house = fox.hasShelter
-          ? findNearestBuilding(
-              fox.x,
-              fox.z,
-              (b) => {
-                const d = window.GAME_CONFIG.BUILDINGS[b.type];
-                return d && d.isHouse && (!isTwoPlayerVersus() || b.owner === fox.owner);
-              },
-              fox
-            )
-          : null;
+        // 只回自己被指定入住的那間房子休息；未指定或隔河走不到就在外面露宿！
+        const assignedHouse =
+          fox.hasShelter && fox.homeBuildingId != null
+            ? state.buildings.find((b) => b.id === fox.homeBuildingId && b.status === 'active')
+            : null;
+        const house =
+          assignedHouse && isReachable(fox.x, fox.z, assignedHouse.wx, assignedHouse.wz, true)
+            ? assignedHouse
+            : null;
 
         if (house) {
           fox.sleepingOutside = false;
@@ -851,7 +1051,7 @@ window.FoxSim = (function () {
             if (fox.energy >= 94) fox.state = 'idle';
           }
         } else {
-          // 沒有房子或超過房子人數上限 → 直接在外面露宿睡覺
+          // 沒有被安排入住房子或無法到達 → 直接在外面露宿睡覺
           fox.isMoving = false;
           fox.sleepingOutside = true;
           fox.energy = Math.min(100, fox.energy + dt * 15);
@@ -898,7 +1098,12 @@ window.FoxSim = (function () {
                   pathVersion++; // 新橋完工！刷新尋路讓狐狸可以過河！
                 }
                 window.Scene3D.addOrUpdateBuildingMesh(b);
-                assignShelterSlots();
+                for (const f of state.foxes) {
+        if (typeof f.homeBuildingId === 'undefined') f.homeBuildingId = null;
+        if (typeof f.autoAssignHome === 'undefined') f.autoAssignHome = true;
+      }
+
+      assignShelterSlots();
                 if (def.maxWorkers === 0) {
                   for (const w of getWorkersOf(b.id)) {
                     w.jobBuildingId = null;
@@ -1360,6 +1565,11 @@ window.FoxSim = (function () {
       for (const d of deadFoxes) {
         log(`🕯️ ${d.fox.name}（${cfg.LIFE_STAGES[d.fox.stage].label}）因「${d.reason}」離開了孤島…`, 'bad');
       }
+      for (const f of state.foxes) {
+        if (typeof f.homeBuildingId === 'undefined') f.homeBuildingId = null;
+        if (typeof f.autoAssignHome === 'undefined') f.autoAssignHome = true;
+      }
+
       assignShelterSlots();
     }
 
@@ -1370,22 +1580,31 @@ window.FoxSim = (function () {
       const cap = getHousingCapacity(isTwoPlayerVersus() ? own : null);
       const adultM = teamFoxes.filter((f) => f.stage === 'adult' && f.gender === 'M');
       const adultF = teamFoxes.filter((f) => f.stage === 'adult' && f.gender === 'F');
-      const houses = state.buildings.filter((b) => {
+      const openHouses = state.buildings.filter((b) => {
         const d = cfg.BUILDINGS[b.type];
-        return d && d.isHouse && b.status === 'active' && (!isTwoPlayerVersus() || b.owner === own);
+        if (!d || !d.isHouse || b.status !== 'active') return false;
+        if (isTwoPlayerVersus() && b.owner !== own) return false;
+        return getResidentsOf(b.id).length < getHouseCapacity(b);
       });
-      if (houses.length > 0 && teamFoxes.length < cap && adultM.length > 0 && adultF.length > 0) {
+      if (openHouses.length > 0 && teamFoxes.length < cap && adultM.length > 0 && adultF.length > 0) {
         const avgHappy = getAverageHappiness(isTwoPlayerVersus() ? own : null);
         const breedChance = avgHappy >= 75 ? 0.34 : avgHappy >= 55 ? 0.2 : 0.08;
         if (Math.random() < breedChance) {
-          const home = houses[Math.floor(Math.random() * houses.length)];
+          const home = openHouses[Math.floor(Math.random() * openHouses.length)];
           const gender = Math.random() < 0.5 ? 'M' : 'F';
           const usedNames = new Set(state.foxes.map((f) => f.name));
           const baby = createFox(state.nextFoxId++, gender, 0, home.wx + 0.4, home.wz + 0.4, usedNames, own);
           baby.y = home.height;
+          baby.homeBuildingId = home.id;
+          baby.hasShelter = true;
           state.foxes.push(baby);
           state.stats.born++;
-          assignShelterSlots();
+          for (const f of state.foxes) {
+        if (typeof f.homeBuildingId === 'undefined') f.homeBuildingId = null;
+        if (typeof f.autoAssignHome === 'undefined') f.autoAssignHome = true;
+      }
+
+      assignShelterSlots();
           log(`🍼 喜訊！小屋裡誕生了一隻可愛的小狐狸「${baby.name}（${gender === 'M' ? '♂' : '♀'}）」！`, 'good');
         }
       }
@@ -1397,23 +1616,60 @@ window.FoxSim = (function () {
   }
 
   function checkAchievements() {
+    const tiers = window.GAME_CONFIG.ACHIEVEMENT_TIERS || {};
     const unlock = (id) => {
       if (state.achievements.includes(id)) return;
       state.achievements.push(id);
       const a = window.GAME_CONFIG.ACHIEVEMENTS.find((x) => x.id === id);
-      if (a) toast(`🏆 解鎖成就：${a.name}！`);
+      if (a) {
+        const tBadge = tiers[a.tier] ? tiers[a.tier].badge : '🏆';
+        toast(`${tBadge} 解鎖成就：${a.name}！`);
+      }
     };
 
-    if (state.stats.builtCount >= 1) unlock('first_build');
-    if (state.stats.bridgesBuilt >= 1) unlock('first_bridge');
-    if (state.buildings.some((b) => (b.type === 'clinic' || b.type === 'hospital') && b.status === 'active')) unlock('first_clinic');
-    if (state.stats.born >= 1) unlock('first_baby');
-    if (state.foxes.length >= 10) unlock('pop_10');
-    if (state.buildings.some((b) => (b.level >= 2 || b.type === 'house_clay' || b.type === 'house_stone') && b.status === 'active')) unlock('upgrade_any');
-    if (state.stats.survivedWinter) unlock('survive_winter');
-    if (state.stats.ironCollected > 0 && state.stats.copperCollected > 0) unlock('mine_master');
-    if (getAverageHappiness() >= 90 && state.foxes.length > 0) unlock('happy_island');
-    if (state.day >= 30) unlock('day_30');
+    const activeBuildings = state.buildings.filter((b) => b.status === 'active');
+    const avgHappy = getAverageHappiness();
+    const totalMetal = (state.stats.ironCollected || 0) + (state.stats.copperCollected || 0);
+
+    // 1. 生存天數（銅 15 / 鐵 60 / 金 120）
+    if (state.day >= 15) unlock('survive_bronze');
+    if (state.day >= 60) unlock('survive_iron');
+    if (state.day >= 120) unlock('survive_gold');
+
+    // 2. 族群規模（銅 8 / 鐵 15 / 金 25）
+    if (state.foxes.length >= 8) unlock('pop_bronze');
+    if (state.foxes.length >= 15) unlock('pop_iron');
+    if (state.foxes.length >= 25) unlock('pop_gold');
+
+    // 3. 家族繁衍（銅 1 / 鐵 5 / 金 12）
+    if (state.stats.born >= 1) unlock('born_bronze');
+    if (state.stats.born >= 5) unlock('born_iron');
+    if (state.stats.born >= 12) unlock('born_gold');
+
+    // 4. 聚落建設（銅 3 / 鐵 12 / 金 25）
+    if (state.stats.builtCount >= 3) unlock('build_bronze');
+    if (state.stats.builtCount >= 12) unlock('build_iron');
+    if (state.stats.builtCount >= 25) unlock('build_gold');
+
+    // 5. 住宅發展（木屋 / 磚房 / 石鐵大宅）
+    if (activeBuildings.some((b) => b.type === 'house') && state.foxes.some((f) => f.hasShelter)) unlock('house_bronze');
+    if (activeBuildings.some((b) => b.type === 'house_clay')) unlock('house_iron');
+    if (activeBuildings.some((b) => b.type === 'house_stone')) unlock('house_gold');
+
+    // 6. 交通與醫療
+    if (state.stats.bridgesBuilt >= 1) unlock('infra_bronze');
+    if (activeBuildings.some((b) => b.type === 'clinic' || b.type === 'hospital')) unlock('infra_iron');
+    if (activeBuildings.some((b) => b.type === 'hospital') && state.stats.bridgesBuilt >= 2) unlock('infra_gold');
+
+    // 7. 礦業與採集
+    if (totalMetal >= 5) unlock('mine_bronze');
+    if ((state.stats.ironCollected || 0) >= 10 && (state.stats.copperCollected || 0) >= 10) unlock('mine_iron');
+    if (totalMetal >= 60) unlock('mine_gold');
+
+    // 8. 幸福與嚴冬
+    if (avgHappy >= 80 && state.foxes.length > 0) unlock('happy_bronze');
+    if (state.stats.survivedWinter) unlock('happy_iron');
+    if (avgHappy >= 95 && state.foxes.length >= 10) unlock('happy_gold');
   }
 
   function checkEndConditions() {
@@ -1480,7 +1736,9 @@ window.FoxSim = (function () {
     try {
       const payload = JSON.parse(raw);
       state = payload.state;
-      island = window.IslandGenerator.generate(state.sizeKey, state.seed);
+      island = window.IslandGenerator.generate(state.sizeKey, state.seed, state.shapeKey || 'round');
+      state.shapeKey = island.shapeKey;
+      state.shapeLabel = island.shapeLabel;
       pathVersion = 1;
 
       const resMap = new Map(payload.islandResources.map((x) => [x.id, x]));
@@ -1515,6 +1773,11 @@ window.FoxSim = (function () {
         }
       }
 
+      for (const f of state.foxes) {
+        if (typeof f.homeBuildingId === 'undefined') f.homeBuildingId = null;
+        if (typeof f.autoAssignHome === 'undefined') f.autoAssignHome = true;
+      }
+
       assignShelterSlots();
       window.Scene3D.applySeason(state.seasonIdx);
       window.Scene3D.buildIsland(island);
@@ -1533,6 +1796,206 @@ window.FoxSim = (function () {
     if (!state || !isTwoPlayer()) return;
     state.activePlayer = p === 2 ? 2 : 1;
     notifyDirty();
+  }
+
+  // 匯出聯機同步快照（由房主 P1 定期或於指令後傳給訪客 P2）
+  function exportSnapshot() {
+    if (!state || !island) return null;
+    const cleanFoxes = state.foxes.map((f) => ({
+      id: f.id,
+      owner: f.owner,
+      name: f.name,
+      ageDays: f.ageDays,
+      maxAgeDays: f.maxAgeDays,
+      lifeStage: f.lifeStage,
+      hunger: f.hunger,
+      happiness: f.happiness,
+      health: f.health,
+      sick: f.sick,
+      alive: f.alive,
+      x: f.x,
+      z: f.z,
+      height: f.height,
+      facing: f.facing,
+      state: f.state,
+      jobBuildingId: f.jobBuildingId,
+      homeBuildingId: f.homeBuildingId,
+      autoAssignHome: f.autoAssignHome,
+      carryType: f.carryType,
+      carryAmount: f.carryAmount
+    }));
+    return {
+      state: { ...state, foxes: cleanFoxes },
+      islandResources: island.resources.map((r) => ({ id: r.id, amount: r.amount, subtype: r.subtype, type: r.type }))
+    };
+  }
+
+  // 訪客端套用房主傳來的同步快照（不重設鏡頭、增量更新 3D 場景）
+  let lastNetSeedKey = '';
+  let lastNetSeasonIdx = -1;
+  let lastNetBuildingSig = new Map();
+
+  function applyNetworkSnapshot(payload, localPlayerNum) {
+    if (!payload || !payload.state) return false;
+    const incoming = payload.state;
+    const seedKey = `${incoming.sizeKey}|${incoming.seed}|${incoming.shapeKey || 'round'}`;
+    const needRebuildIsland = !island || lastNetSeedKey !== seedKey;
+
+    state = incoming;
+    state.activePlayer = localPlayerNum || 2;
+
+    if (needRebuildIsland) {
+      island = window.IslandGenerator.generate(state.sizeKey, state.seed, state.shapeKey || 'round');
+      state.shapeKey = island.shapeKey;
+      state.shapeLabel = island.shapeLabel;
+      lastNetSeedKey = seedKey;
+      lastNetSeasonIdx = state.seasonIdx;
+      lastNetBuildingSig = new Map();
+
+      const resMap = new Map((payload.islandResources || []).map((x) => [x.id, x]));
+      for (const r of island.resources) {
+        const saved = resMap.get(r.id);
+        if (saved) {
+          r.amount = saved.amount;
+          if (saved.subtype) r.subtype = saved.subtype;
+        } else {
+          r.amount = 0;
+        }
+        if (r.amount <= 0) {
+          const t = island.tileMap.get(`${r.gx},${r.gz}`);
+          if (t) {
+            t.resourceId = null;
+            t.buildable = t.terrain === 'grass' || t.terrain === 'sand';
+          }
+        }
+      }
+      island.resources = island.resources.filter((r) => r.amount > 0);
+      window.Scene3D.applySeason(state.seasonIdx);
+      window.Scene3D.buildIsland(island);
+    } else {
+      // 增量同步資源
+      const resMap = new Map((payload.islandResources || []).map((x) => [x.id, x]));
+      const nextRes = [];
+      for (const r of island.resources) {
+        const saved = resMap.get(r.id);
+        if (!saved || saved.amount <= 0) {
+          const t = island.tileMap.get(`${r.gx},${r.gz}`);
+          if (t) {
+            t.resourceId = null;
+            if (!t.buildingId) t.buildable = t.terrain === 'grass' || t.terrain === 'sand';
+          }
+          window.Scene3D.removeResourceMesh(r.id);
+        } else {
+          r.amount = saved.amount;
+          nextRes.push(r);
+        }
+      }
+      island.resources = nextRes;
+
+      if (lastNetSeasonIdx !== state.seasonIdx) {
+        lastNetSeasonIdx = state.seasonIdx;
+        window.Scene3D.applySeason(state.seasonIdx);
+      }
+    }
+
+    // 同步格子佔用與建築 3D 模型
+    for (const t of island.tiles) {
+      t.buildingId = null;
+      if (!t.resourceId) {
+        t.buildable = t.terrain === 'grass' || t.terrain === 'sand';
+      }
+    }
+    const seenIds = new Set();
+    for (const b of state.buildings) {
+      seenIds.add(b.id);
+      const occupied = b.tiles && b.tiles.length ? b.tiles : [{ gx: b.gx, gz: b.gz }];
+      for (const pos of occupied) {
+        const t = island.tileMap.get(`${pos.gx},${pos.gz}`);
+        if (t) {
+          t.buildingId = b.id;
+          t.buildable = false;
+        }
+      }
+      const progStep = Math.floor((b.progress || 0) * 10);
+      const sig = `${b.type}|${b.level}|${b.status}|${progStep}|${b.areaSize || 1}|${b.farmStage || ''}|${b.farmCropId || ''}`;
+      if (needRebuildIsland || lastNetBuildingSig.get(b.id) !== sig) {
+        window.Scene3D.addOrUpdateBuildingMesh(b);
+        lastNetBuildingSig.set(b.id, sig);
+      }
+    }
+    for (const oldId of Array.from(lastNetBuildingSig.keys())) {
+      if (!seenIds.has(oldId)) {
+        window.Scene3D.removeBuildingMesh(oldId);
+        lastNetBuildingSig.delete(oldId);
+      }
+    }
+
+    window.Scene3D.syncFoxes(state.foxes);
+    notifyDirty();
+    return true;
+  }
+
+  // 房主執行來自遠端玩家（例如 P2）的操作指令
+  function executeRemoteAction(action, fromPlayer) {
+    if (!state || !island || !action || !action.kind) return { ok: false, error: '尚未開始遊戲' };
+    const p = fromPlayer === 2 ? 2 : 1;
+    const prevActive = state.activePlayer;
+    state.activePlayer = p;
+    let res = { ok: true };
+    try {
+      switch (action.kind) {
+        case 'placeBuilding': {
+          const tile = island.tileMap.get(`${action.gx},${action.gz}`);
+          const b = tile ? placeBuildingInternal(action.type, tile, false, { areaSize: action.areaSize || 1, owner: p }) : null;
+          res = b ? { ok: true, buildingId: b.id } : { ok: false, error: '無法在此處建造或物資不足' };
+          break;
+        }
+        case 'placeBuildingBatch': {
+          const built = placeBuildingBatch(action.type, action.coords || [], { areaSize: action.areaSize || 1, owner: p });
+          res = { ok: built.length > 0, count: built.length };
+          break;
+        }
+        case 'setGatherZone':
+          setGatherZone(action.buildingId, action.wx, action.wz, action.radius);
+          break;
+        case 'setFarmCrop':
+          setFarmCrop(action.buildingId, action.cropId);
+          break;
+        case 'setOrchardCrop':
+          setOrchardCrop(action.buildingId, action.cropId);
+          break;
+        case 'startDemolishBuilding':
+          startDemolishBuilding(action.buildingId);
+          break;
+        case 'cancelDemolishBuilding':
+          cancelDemolishBuilding(action.buildingId);
+          break;
+        case 'upgradeBuilding':
+          upgradeBuilding(action.buildingId);
+          break;
+        case 'assignWorker':
+          assignWorker(action.buildingId, false);
+          break;
+        case 'unassignWorker':
+          unassignWorker(action.buildingId);
+          break;
+        case 'assignResident':
+          assignResident(action.buildingId, action.foxId);
+          break;
+        case 'removeResident':
+          removeResident(action.buildingId, action.foxId);
+          break;
+        case 'setSpeed':
+          state.speed = Number(action.speed) || 0;
+          break;
+        default:
+          res = { ok: false, error: '未知指令' };
+      }
+    } finally {
+      state.activePlayer = prevActive;
+    }
+    notifyDirty();
+    return res;
   }
 
   function log(msg, tone) {
@@ -1560,6 +2023,10 @@ window.FoxSim = (function () {
     getPlayerScore,
     getTotalStored,
     getStorageCapacity,
+    getHouseCapacity,
+    getResidentsOf,
+    assignResident,
+    removeResident,
     getHousingCapacity,
     getAverageHappiness,
     getMedicalStats,
@@ -1570,7 +2037,9 @@ window.FoxSim = (function () {
     countResourcesInRadius,
     canAfford,
     canPlaceBuilding,
+    computeBatchPlan,
     placeBuilding: (type, tile, options) => placeBuildingInternal(type, tile, false, options),
+    placeBuildingBatch,
     setGatherZone,
     setFarmCrop,
     setOrchardCrop,
@@ -1585,6 +2054,9 @@ window.FoxSim = (function () {
     saveGame,
     hasSave,
     loadGame,
+    exportSnapshot,
+    applyNetworkSnapshot,
+    executeRemoteAction,
     setSpeed: (sp) => {
       if (state) state.speed = sp;
     }

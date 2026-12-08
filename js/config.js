@@ -1,4 +1,4 @@
-// Foxylinders 遊戲核心設定檔 (v1.3.0)
+// Foxylinders 遊戲核心設定檔 (v1.4.0)
 window.GAME_CONFIG = {
   SAVE_KEY: 'foxylinders_save_v3',
   DAYS_PER_YEAR: 120,
@@ -112,6 +112,17 @@ window.GAME_CONFIG = {
     large: { label: '大島', grid: 30, radius: 13.0 }
   },
 
+  // 隨機與多樣地圖形狀設定
+  ISLAND_SHAPES: {
+    random: { id: 'random', label: '🎲 隨機形狀', desc: '每局隨機生成不同島嶼輪廓' },
+    round: { id: 'round', label: '🏝️ 經典圓島', desc: '圓潤有機的單一孤島' },
+    crescent: { id: 'crescent', label: '🌙 月牙海灣', desc: '彎月形環抱內灣的海岸地形' },
+    twin: { id: 'twin', label: '⛰️ 雙子連島', desc: '兩座主島由沙洲地峽相連' },
+    archipelago: { id: 'archipelago', label: '🗺️ 群島星羅', desc: '主島周圍環繞多座衛星小島' },
+    fjord: { id: 'fjord', label: '🌊 峽灣長島', desc: '狹長帶深凹海灣的探索島嶼' },
+    star: { id: 'star', label: '⭐ 海星岬角', desc: '多條半島向外延伸的星形海岸' }
+  },
+
   // 目標模式：30 天、60 天、120 天
   GOAL_LEVELS: [
     {
@@ -205,13 +216,13 @@ window.GAME_CONFIG = {
     ]
   },
 
-  // 建築定義（含材料分級住宅、木橋、診所、醫院與採集範圍設定）
+  // 建築定義（含材料分級住宅【不可原地升級，需拆除重建】、木橋、診所、醫院與採集範圍設定）
   BUILDINGS: {
     house: {
       id: 'house',
       name: '木頭小屋',
       icon: '🏠',
-      desc: '基礎木材搭建的小屋（可住 3 隻），未進房的狐狸會露宿外面。可升級或改建高階建材住宅！',
+      desc: '基礎木材搭建的小屋（最多指定入住 3 隻）。不可原地升級裝修，欲升級請先拆除再建造高階住宅！',
       cost: { wood: 10 },
       buildTime: 7,
       demolishTime: 4,
@@ -219,19 +230,14 @@ window.GAME_CONFIG = {
       isHouse: true,
       materialTier: 'wood',
       requireNear: null,
-      housingByLevel: [0, 3, 5, 7],
-      upgradeCosts: [
-        null,
-        null,
-        { wood: 14, stone: 6, clay: 4 },
-        { wood: 20, stone: 12, iron: 4, clay: 8 }
-      ]
+      housingCapacity: 3,
+      housingByLevel: [0, 3]
     },
     house_clay: {
       id: 'house_clay',
       name: '黏土磚房',
       icon: '🏡',
-      desc: '以黏土磚與石材打造的中型住宅（可住 6 隻），防寒保暖、入住人數比木屋更多！',
+      desc: '黏土磚與石材打造的中型住宅（最多指定入住 6 隻），保暖且容量加倍！需拆除舊屋後新建。',
       cost: { wood: 10, clay: 8, stone: 6 },
       buildTime: 9,
       demolishTime: 5,
@@ -239,19 +245,14 @@ window.GAME_CONFIG = {
       isHouse: true,
       materialTier: 'clay',
       requireNear: null,
-      housingByLevel: [0, 6, 9, 12],
-      upgradeCosts: [
-        null,
-        null,
-        { wood: 14, clay: 10, stone: 10 },
-        { wood: 20, clay: 14, stone: 16, iron: 6 }
-      ]
+      housingCapacity: 6,
+      housingByLevel: [0, 6]
     },
     house_stone: {
       id: 'house_stone',
       name: '石鐵大宅',
       icon: '🏰',
-      desc: '以石頭、鐵礦與黏土築成的豪華大宅（可住 10 隻），可容納大量狐狸並額外提升幸福值！',
+      desc: '石頭、鐵礦與黏土築成的豪華大宅（最多指定入住 10 隻），大幅提升幸福值！需拆除舊屋後新建。',
       cost: { wood: 12, stone: 14, iron: 4, clay: 8 },
       buildTime: 12,
       demolishTime: 6,
@@ -260,13 +261,8 @@ window.GAME_CONFIG = {
       materialTier: 'stone',
       happinessBonus: 3,
       requireNear: null,
-      housingByLevel: [0, 10, 14, 18],
-      upgradeCosts: [
-        null,
-        null,
-        { wood: 18, stone: 18, iron: 8, copper: 4 },
-        { wood: 24, stone: 24, iron: 12, copper: 8 }
-      ]
+      housingCapacity: 10,
+      housingByLevel: [0, 10]
     },
     bridge: {
       id: 'bridge',
@@ -516,16 +512,52 @@ window.GAME_CONFIG = {
   FOX_NAMES_M: ['阿橘', '栗子', '小楓', '木木', '豆豆', '松果', '阿朗', '焦糖', '暖陽', '毛球', '風鈴', '橡果'],
   FOX_NAMES_F: ['小莓', '布丁', '雪球', '蜜桃', '琥珀', '花花', '棉花', '柚子', '星光', '奶昔', '可可', '紅豆'],
 
+  ACHIEVEMENT_TIERS: {
+    bronze: { label: '銅', badge: '🥉 銅牌', color: '#b87333' },
+    iron: { label: '鐵', badge: '⛓️ 鐵牌', color: '#6b7a8c' },
+    gold: { label: '金', badge: '🥇 金牌', color: '#d49b1a' }
+  },
+
+  // 多階級成就系統（銅 / 鐵 / 金，共 24 項）
   ACHIEVEMENTS: [
-    { id: 'first_build', icon: '🏗️', name: '孤島起步', desc: '從零開始建造第一座設施' },
-    { id: 'first_bridge', icon: '🌉', name: '逢河架橋', desc: '建造第一座過河木橋打通對岸' },
-    { id: 'first_clinic', icon: '🏥', name: '狐島守護者', desc: '建造診所或醫院防止狐狸病死' },
-    { id: 'first_baby', icon: '🦊', name: '新生命誕生', desc: '在房子裡迎來第一隻小狐狸' },
-    { id: 'pop_10', icon: '👨‍👩‍👧‍👦', name: '狐狸大家庭', desc: '島上狐狸總數達到 10 隻' },
-    { id: 'upgrade_any', icon: '⬆️', name: '越住越豪華', desc: '建造磚房／石鐵大宅或升級建築' },
-    { id: 'survive_winter', icon: '❄️', name: '寒冬倖存者', desc: '成功度過第一個冬天迎來第二年春天' },
-    { id: 'mine_master', icon: '⛏️', name: '礦業大亨', desc: '累計採集到鐵礦與銅礦' },
-    { id: 'happy_island', icon: '😊', name: '幸福狐島', desc: '全島平均幸福度達到 90% 以上' },
-    { id: 'day_30', icon: '🌟', name: '三十日傳奇', desc: '在孤島上生存達到第 30 天' }
+    // 1. 生存天數
+    { id: 'survive_bronze', tier: 'bronze', category: '生存天數', icon: '🌱', name: '孤島新手（銅）', desc: '在孤島上生存達到第 15 天' },
+    { id: 'survive_iron', tier: 'iron', category: '生存天數', icon: '🧭', name: '四季旅人（鐵）', desc: '在孤島上生存達到第 60 天' },
+    { id: 'survive_gold', tier: 'gold', category: '生存天數', icon: '👑', name: '孤島傳奇（金）', desc: '在孤島上生存達到第 120 天（完整一年）' },
+
+    // 2. 狐狸族群規模
+    { id: 'pop_bronze', tier: 'bronze', category: '族群規模', icon: '🦊', name: '小小聚落（銅）', desc: '島上狐狸總數達到 8 隻' },
+    { id: 'pop_iron', tier: 'iron', category: '族群規模', icon: '👨‍👩‍👧‍👦', name: '熱鬧村莊（鐵）', desc: '島上狐狸總數達到 15 隻' },
+    { id: 'pop_gold', tier: 'gold', category: '族群規模', icon: '🏰', name: '狐狸王國（金）', desc: '島上狐狸總數達到 25 隻' },
+
+    // 3. 家族繁衍
+    { id: 'born_bronze', tier: 'bronze', category: '家族繁衍', icon: '🍼', name: '新生命誕生（銅）', desc: '在房子裡迎來第 1 隻小狐狸' },
+    { id: 'born_iron', tier: 'iron', category: '家族繁衍', icon: '🎀', name: '子孫滿堂（鐵）', desc: '累計誕生 5 隻小狐狸' },
+    { id: 'born_gold', tier: 'gold', category: '家族繁衍', icon: '🌟', name: '世代傳承（金）', desc: '累計誕生 12 隻小狐狸' },
+
+    // 4. 聚落建設
+    { id: 'build_bronze', tier: 'bronze', category: '聚落建設', icon: '🏗️', name: '孤島起步（銅）', desc: '從零開始累計建造 3 座設施' },
+    { id: 'build_iron', tier: 'iron', category: '聚落建設', icon: '📐', name: '聚落建築師（鐵）', desc: '累計建造 12 座設施' },
+    { id: 'build_gold', tier: 'gold', category: '聚落建設', icon: '🏛️', name: '孤島大總管（金）', desc: '累計建造 25 座設施' },
+
+    // 5. 住宅發展（打掉重建升級）
+    { id: 'house_bronze', tier: 'bronze', category: '住宅發展', icon: '🏠', name: '遮風避雨（銅）', desc: '建造第 1 座木頭小屋並安排狐狸入住' },
+    { id: 'house_iron', tier: 'iron', category: '住宅發展', icon: '🏡', name: '磚瓦新居（鐵）', desc: '建造黏土磚房提升居住品質' },
+    { id: 'house_gold', tier: 'gold', category: '住宅發展', icon: '🏯', name: '石鐵豪宅（金）', desc: '建造石鐵大宅打造頂級豪宅' },
+
+    // 6. 交通與醫療
+    { id: 'infra_bronze', tier: 'bronze', category: '交通醫療', icon: '🌉', name: '逢河架橋（銅）', desc: '建造第 1 座過河木橋打通對岸' },
+    { id: 'infra_iron', tier: 'iron', category: '交通醫療', icon: '🏥', name: '狐島守護者（鐵）', desc: '建造狐狸診所防止狐狸病死' },
+    { id: 'infra_gold', tier: 'gold', category: '交通醫療', icon: '🏨', name: '醫療重鎮（金）', desc: '建造孤島醫院且累計架設 2 座以上木橋' },
+
+    // 7. 礦業與採集
+    { id: 'mine_bronze', tier: 'bronze', category: '礦業採集', icon: '🪨', name: '初探礦脈（銅）', desc: '累計採集鐵礦或銅礦達 5 個以上' },
+    { id: 'mine_iron', tier: 'iron', category: '礦業採集', icon: '⛏️', name: '金屬工匠（鐵）', desc: '同時採集到鐵礦與銅礦各 10 個以上' },
+    { id: 'mine_gold', tier: 'gold', category: '礦業採集', icon: '💎', name: '礦業大亨（金）', desc: '累計採集鐵礦與銅礦總計達 60 個以上' },
+
+    // 8. 幸福與嚴冬
+    { id: 'happy_bronze', tier: 'bronze', category: '幸福嚴冬', icon: '😊', name: '溫馨營地（銅）', desc: '全島平均幸福度達到 80% 以上' },
+    { id: 'happy_iron', tier: 'iron', category: '幸福嚴冬', icon: '❄️', name: '寒冬倖存者（鐵）', desc: '成功度過第一個冬天迎來第二年春天' },
+    { id: 'happy_gold', tier: 'gold', category: '幸福嚴冬', icon: '🌈', name: '幸福天堂（金）', desc: '全島平均幸福度達 95% 以上且擁有至少 10 隻狐狸' }
   ]
 };

@@ -16,27 +16,57 @@ window.IslandGenerator = (function () {
     return t * t * (3 - 2 * t);
   }
 
-  function generate(sizeKey, seedInput) {
+  const CONCRETE_SHAPES = ['round', 'crescent', 'twin', 'archipelago', 'fjord', 'star'];
+
+  function generate(sizeKey, seedInput, shapeInput) {
     const cfg = window.GAME_CONFIG.ISLAND_SIZES[sizeKey] || window.GAME_CONFIG.ISLAND_SIZES.medium;
     const seed = seedInput || Math.floor(Math.random() * 999999) + 1;
     const rand = mulberry32(seed);
+
+    const requestedShape = shapeInput || 'random';
+    const shapeKey =
+      requestedShape === 'random' || !CONCRETE_SHAPES.includes(requestedShape)
+        ? CONCRETE_SHAPES[Math.floor(rand() * CONCRETE_SHAPES.length)]
+        : requestedShape;
+    const shapeMeta = (window.GAME_CONFIG.ISLAND_SHAPES && window.GAME_CONFIG.ISLAND_SHAPES[shapeKey]) || {
+      id: shapeKey,
+      label: '🏝️ 經典圓島'
+    };
 
     const gridSize = cfg.grid;
     const half = gridSize / 2;
     const baseRadius = cfg.radius;
 
-    // 隨機圓弧島嶼輪廓諧波（讓每座孤島形狀圓潤有機）
+    // 隨機旋轉與諧波參數（讓同種形狀每局角度、比例也各自不同）
     const p1 = rand() * Math.PI * 2;
     const p2 = rand() * Math.PI * 2;
     const p3 = rand() * Math.PI * 2;
+    const rotAngle = rand() * Math.PI * 2;
+    const cosRot = Math.cos(rotAngle);
+    const sinRot = Math.sin(rotAngle);
     const stretchX = 0.88 + rand() * 0.24;
     const stretchZ = 0.88 + rand() * 0.24;
 
+    // 群島模式的衛星島參數
+    const satellites = [];
+    if (shapeKey === 'archipelago') {
+      const satCount = sizeKey === 'small' ? 2 : 3;
+      for (let i = 0; i < satCount; i++) {
+        const ang = rotAngle + (i / satCount) * Math.PI * 2 + (rand() - 0.5) * 0.4;
+        const dist = baseRadius * (0.64 + rand() * 0.14);
+        satellites.push({
+          x: Math.cos(ang) * dist,
+          z: Math.sin(ang) * dist,
+          r: baseRadius * (0.34 + rand() * 0.08)
+        });
+      }
+    }
+
     // 隨機河川曲線參數
     const riverAngle = rand() * Math.PI;
-    const riverOffset = (rand() - 0.5) * 2.8;
+    const riverOffset = (rand() - 0.5) * 2.4;
     const riverWaveFreq = 0.24 + rand() * 0.18;
-    const riverWaveAmp = 1.2 + rand() * 1.3;
+    const riverWaveAmp = 1.1 + rand() * 1.2;
     const cosR = Math.cos(riverAngle);
     const sinR = Math.sin(riverAngle);
 
@@ -45,17 +75,88 @@ window.IslandGenerator = (function () {
     const cliffCount = sizeKey === 'small' ? 1 : 2;
     for (let i = 0; i < cliffCount; i++) {
       const ang = rand() * Math.PI * 2;
-      const dist = baseRadius * (0.36 + rand() * 0.25);
+      const dist = baseRadius * (0.34 + rand() * 0.22);
       cliffCenters.push({
         x: Math.cos(ang) * dist,
         z: Math.sin(ang) * dist,
-        r: 2.6 + rand() * 1.5
+        r: 2.3 + rand() * 1.3
       });
     }
 
-    // 連續平滑地形取樣函式（同時供給圓弧 3D 地形網格與邏輯格子使用）
-    function sampleTerrain(wx, wz) {
-      const angle = Math.atan2(wz, wx);
+    // 依形狀計算海岸距離 edgeDist（>0 在島內，<0 在海中）
+    function computeEdgeDist(wx, wz) {
+      // 旋轉後的局部座標
+      const lx = wx * cosRot - wz * sinRot;
+      const lz = wx * sinRot + wz * cosRot;
+      const angle = Math.atan2(lz, lx);
+
+      if (shapeKey === 'crescent') {
+        // 月牙海灣：外大圓減去偏心內灣圓
+        const outerR = baseRadius * (1.06 + 0.07 * Math.sin(angle * 3 + p1));
+        const outerEdge = outerR - Math.hypot(lx, lz);
+        const bayCx = baseRadius * 0.42;
+        const bayCz = 0;
+        const bayR = baseRadius * 0.52;
+        const bayDist = Math.hypot(lx - bayCx, lz - bayCz) - bayR;
+        return Math.min(outerEdge, bayDist);
+      }
+
+      if (shapeKey === 'twin') {
+        // 雙子連島：左右兩座圓島 + 中央地峽沙洲相連
+        const sep = baseRadius * 0.48;
+        const lobeR = baseRadius * 0.68;
+        const d1 = lobeR - Math.hypot(lx - sep, lz * 1.05);
+        const d2 = lobeR - Math.hypot(lx + sep, lz * 1.05);
+        const bridgeNeck = Math.min(baseRadius * 0.56 - Math.abs(lx), baseRadius * 0.28 - Math.abs(lz));
+        const wave = 0.45 * Math.sin(angle * 4 + p2);
+        return Math.max(d1, d2, bridgeNeck) + wave;
+      }
+
+      if (shapeKey === 'archipelago') {
+        // 群島星羅：主島 + 2~3 座以淺沙橋相連或鄰近的衛星小島
+        const mainR = baseRadius * (0.72 + 0.08 * Math.sin(angle * 3 + p1));
+        let best = mainR - Math.hypot(wx, wz);
+        for (const s of satellites) {
+          const sd = s.r - Math.hypot(wx - s.x, wz - s.z);
+          if (sd > best) best = sd;
+          // 細長沙洲連接主島與衛星島，確保狐狸走得到
+          const segLen = Math.hypot(s.x, s.z);
+          if (segLen > 0.01) {
+            const t = Math.max(0, Math.min(1, (wx * s.x + wz * s.z) / (segLen * segLen)));
+            const px = s.x * t;
+            const pz = s.z * t;
+            const causeway = 1.45 - Math.hypot(wx - px, wz - pz);
+            if (causeway > best) best = causeway;
+          }
+        }
+        return best;
+      }
+
+      if (shapeKey === 'fjord') {
+        // 峽灣長島：狹長橢圓 + 兩側深凹峽灣
+        const ex = lx / 1.24;
+        const ez = lz / 0.78;
+        const dist = Math.hypot(ex, ez);
+        const fjordCarve =
+          0.18 * Math.sin(angle * 2 + p1) -
+          0.16 * Math.abs(Math.sin(angle * 3 + p2)) +
+          0.07 * Math.cos(angle * 5 + p3);
+        const r = baseRadius * (1.02 + fjordCarve);
+        return r - dist;
+      }
+
+      if (shapeKey === 'star') {
+        // 海星岬角：5 條向外延伸的半島
+        const lobes = 5;
+        const r =
+          baseRadius *
+          (0.84 +
+            0.26 * Math.cos(angle * lobes + p1) +
+            0.06 * Math.sin(angle * 3 + p2));
+        return r - Math.hypot(lx, lz);
+      }
+
+      // 預設：round 經典圓島
       const ex = wx / stretchX;
       const ez = wz / stretchZ;
       const dist = Math.hypot(ex, ez);
@@ -65,8 +166,12 @@ window.IslandGenerator = (function () {
           0.14 * Math.sin(angle * 2 + p1) +
           0.09 * Math.cos(angle * 3 + p2) +
           0.05 * Math.sin(angle * 5 + p3));
+      return shapeRadius - dist;
+    }
 
-      const edgeDist = shapeRadius - dist; // >0 在島內，<0 在海中
+    // 連續平滑地形取樣函式（同時供給圓弧 3D 地形網格與邏輯格子使用）
+    function sampleTerrain(wx, wz) {
+      const edgeDist = computeEdgeDist(wx, wz); // >0 在島內，<0 在海中
       if (edgeDist <= -1.2) {
         return { terrain: 'ocean', height: -0.9 };
       }
@@ -160,10 +265,10 @@ window.IslandGenerator = (function () {
     }
 
     const centerCandidates = tiles
-      .filter((t) => t.terrain === 'grass' && Math.hypot(t.wx, t.wz) < 4.5)
+      .filter((t) => t.terrain === 'grass' && Math.hypot(t.wx, t.wz) < baseRadius * 0.65)
       .sort((a, b) => Math.hypot(a.wx, a.wz) - Math.hypot(b.wx, b.wz));
 
-    const hubTile = centerCandidates[0] || tiles.find((t) => t.buildable);
+    const hubTile = centerCandidates[0] || tiles.find((t) => t.terrain === 'grass') || tiles.find((t) => t.buildable);
     const houseTile =
       centerCandidates.find((t) => t !== hubTile && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= 1.8) ||
       tiles.find((t) => t.buildable && t !== hubTile);
@@ -314,6 +419,8 @@ window.IslandGenerator = (function () {
     return {
       seed,
       sizeKey,
+      shapeKey,
+      shapeLabel: shapeMeta.label,
       gridSize,
       tiles,
       tileMap,

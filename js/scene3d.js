@@ -2,12 +2,22 @@
 window.Scene3D = (function () {
   let scene, camera, renderer, raycaster;
   let dirLight, hemiLight, ambientLight;
-  let oceanMesh, terrainMesh, islandGroup, buildGridGroup, resourceGroup, buildingGroup, foxGroup, particleSystem;
+  let oceanMesh, terrainMesh, islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, foxGroup, particleSystem;
   let ghostMesh = null;
   let rangeIndicator = null;
   let ghostBuildingType = null;
   let ghostAreaSize = 1;
   let currentIsland = null;
+  let batchDrawLocked = false;
+
+  const dragBuild = {
+    active: false,
+    startTile: null,
+    endTile: null,
+    timer: null,
+    downX: 0,
+    downY: 0
+  };
 
   const foliageMeshes = []; // { mesh, colorIndex }
   const resourceMeshes = new Map(); // resId -> Group
@@ -34,12 +44,18 @@ window.Scene3D = (function () {
   let onTileClickCb = null;
   let onEntityClickCb = null;
   let onTileHoverCb = null;
+  let onDragBuildChangeCb = null;
+  let onDragBuildCommitCb = null;
+  let onDragBuildCancelCb = null;
   const mouseNdc = new THREE.Vector2();
 
   function init(container, callbacks) {
     onTileClickCb = callbacks.onTileClick;
     onEntityClickCb = callbacks.onEntityClick;
     onTileHoverCb = callbacks.onTileHover;
+    onDragBuildChangeCb = callbacks.onDragBuildChange;
+    onDragBuildCommitCb = callbacks.onDragBuildCommit;
+    onDragBuildCancelCb = callbacks.onDragBuildCancel;
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0xa8e0f5);
@@ -101,10 +117,11 @@ window.Scene3D = (function () {
     islandGroup = new THREE.Group();
     buildGridGroup = new THREE.Group();
     buildGridGroup.visible = false; // 平時隱藏格子，只有建造模式才顯示！
+    batchPreviewGroup = new THREE.Group();
     resourceGroup = new THREE.Group();
     buildingGroup = new THREE.Group();
     foxGroup = new THREE.Group();
-    scene.add(islandGroup, buildGridGroup, resourceGroup, buildingGroup, foxGroup);
+    scene.add(islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, foxGroup);
 
     createSeasonalParticles();
     bindInputEvents(renderer.domElement);
@@ -137,6 +154,7 @@ window.Scene3D = (function () {
     };
     disposeGroup(islandGroup);
     disposeGroup(buildGridGroup);
+    disposeGroup(batchPreviewGroup);
     disposeGroup(resourceGroup);
     disposeGroup(buildingGroup);
     disposeGroup(foxGroup);
@@ -1159,11 +1177,77 @@ window.Scene3D = (function () {
     }
   }
 
+  function clearBatchPreview() {
+    if (!batchPreviewGroup) return;
+    while (batchPreviewGroup.children.length) {
+      batchPreviewGroup.remove(batchPreviewGroup.children[0]);
+    }
+  }
+
+  function updateBatchPreview(items) {
+    clearBatchPreview();
+    if (!items || !items.length) return;
+    const matOk = new THREE.MeshBasicMaterial({ color: 0x4cd964, transparent: true, opacity: 0.52, side: THREE.DoubleSide });
+    const matNoFund = new THREE.MeshBasicMaterial({ color: 0xffb338, transparent: true, opacity: 0.48, side: THREE.DoubleSide });
+    const matBad = new THREE.MeshBasicMaterial({ color: 0xf0544f, transparent: true, opacity: 0.42, side: THREE.DoubleSide });
+    const boxEdgeMatOk = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.55 });
+
+    for (const it of items) {
+      const tile = it.tile;
+      if (!tile) continue;
+      const sz = it.areaSize || 1;
+      let cx = tile.wx;
+      let cz = tile.wz;
+      let ch = tile.height;
+      if (sz > 1 && window.FoxSim) {
+        const fp = window.FoxSim.getFootprintTiles(tile, sz);
+        if (fp && fp.length) {
+          cx = fp.reduce((s, t) => s + t.wx, 0) / fp.length;
+          cz = fp.reduce((s, t) => s + t.wz, 0) / fp.length;
+          ch = fp.reduce((s, t) => s + t.height, 0) / fp.length;
+        }
+      }
+      const w = sz * 0.94;
+      const h = it.state === 'ok' ? 0.28 : 0.14;
+      const geo = new THREE.BoxGeometry(w, h, w);
+      const mat = it.state === 'ok' ? matOk : it.state === 'nofund' ? matNoFund : matBad;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(cx, ch + h / 2 + 0.04, cz);
+      batchPreviewGroup.add(mesh);
+
+      if (it.state === 'ok') {
+        const wire = new THREE.Mesh(geo, boxEdgeMatOk);
+        wire.position.copy(mesh.position);
+        batchPreviewGroup.add(wire);
+      }
+    }
+  }
+
+  function setBatchDrawMode(enabled) {
+    batchDrawLocked = !!enabled;
+  }
+
+  function cancelDragBuild(silent) {
+    if (dragBuild.timer) {
+      clearTimeout(dragBuild.timer);
+      dragBuild.timer = null;
+    }
+    const wasActive = dragBuild.active;
+    dragBuild.active = false;
+    dragBuild.startTile = null;
+    dragBuild.endTile = null;
+    clearBatchPreview();
+    if (wasActive && !silent && onDragBuildCancelCb) {
+      onDragBuildCancelCb();
+    }
+  }
+
   function setPlacementGhost(buildingType, areaSize) {
     if (ghostMesh) {
       scene.remove(ghostMesh);
       ghostMesh = null;
     }
+    cancelDragBuild(true);
     ghostBuildingType = buildingType || null;
     ghostAreaSize = areaSize || 1;
     hideRangeIndicator();
@@ -1276,8 +1360,50 @@ window.Scene3D = (function () {
       camState.lastX = e.clientX;
       camState.lastY = e.clientY;
       camState.movedDist = 0;
-      if (e.button === 2 || e.shiftKey) camState.isPanning = true;
-      else if (e.button === 0) camState.isDragging = true;
+
+      if (e.button === 2 && dragBuild.active) {
+        cancelDragBuild(false);
+        return;
+      }
+
+      if (e.button === 2 || e.shiftKey) {
+        camState.isPanning = true;
+        return;
+      }
+
+      if (e.button === 0) {
+        // 建造模式下支援「長按 220ms 拖曳畫大格」或「開啟畫大格開關／按住 Alt/Ctrl 直接拖曳」
+        if (ghostBuildingType) {
+          const startTile = pickTerrainTile(e.clientX, e.clientY);
+          if (startTile) {
+            dragBuild.startTile = startTile;
+            dragBuild.endTile = startTile;
+            dragBuild.downX = e.clientX;
+            dragBuild.downY = e.clientY;
+
+            if (batchDrawLocked || e.altKey || e.ctrlKey || e.metaKey) {
+              dragBuild.active = true;
+              if (ghostMesh) ghostMesh.visible = false;
+              hideRangeIndicator();
+              if (onDragBuildChangeCb) onDragBuildChangeCb(startTile, startTile);
+              return;
+            }
+
+            if (dragBuild.timer) clearTimeout(dragBuild.timer);
+            dragBuild.timer = setTimeout(() => {
+              dragBuild.timer = null;
+              if (camState.isDragging && camState.movedDist < 8 && ghostBuildingType && dragBuild.startTile) {
+                camState.isDragging = false;
+                dragBuild.active = true;
+                if (ghostMesh) ghostMesh.visible = false;
+                hideRangeIndicator();
+                if (onDragBuildChangeCb) onDragBuildChangeCb(dragBuild.startTile, dragBuild.endTile || dragBuild.startTile);
+              }
+            }, 220);
+          }
+        }
+        camState.isDragging = true;
+      }
     });
 
     window.addEventListener('pointermove', (e) => {
@@ -1286,8 +1412,22 @@ window.Scene3D = (function () {
       camState.lastX = e.clientX;
       camState.lastY = e.clientY;
 
+      if (dragBuild.active) {
+        const curTile = pickTerrainTile(e.clientX, e.clientY);
+        if (curTile && (!dragBuild.endTile || curTile.gx !== dragBuild.endTile.gx || curTile.gz !== dragBuild.endTile.gz)) {
+          dragBuild.endTile = curTile;
+          if (onDragBuildChangeCb) onDragBuildChangeCb(dragBuild.startTile, dragBuild.endTile);
+        }
+        return;
+      }
+
       if (camState.isDragging) {
         camState.movedDist += Math.hypot(dx, dy);
+        if (dragBuild.timer && camState.movedDist >= 8) {
+          clearTimeout(dragBuild.timer);
+          dragBuild.timer = null;
+          dragBuild.startTile = null;
+        }
         camState.yaw -= dx * 0.007;
         camState.pitch = Math.max(0.32, Math.min(1.22, camState.pitch - dy * 0.006));
         updateCameraTransform();
@@ -1307,6 +1447,23 @@ window.Scene3D = (function () {
     });
 
     window.addEventListener('pointerup', (e) => {
+      if (dragBuild.timer) {
+        clearTimeout(dragBuild.timer);
+        dragBuild.timer = null;
+      }
+      if (dragBuild.active && e.button === 0) {
+        const sTile = dragBuild.startTile;
+        const eTile = dragBuild.endTile || sTile;
+        dragBuild.active = false;
+        dragBuild.startTile = null;
+        dragBuild.endTile = null;
+        clearBatchPreview();
+        if (sTile && eTile && onDragBuildCommitCb) {
+          onDragBuildCommitCb(sTile, eTile);
+        }
+        return;
+      }
+
       const wasClick = camState.movedDist < 6 && e.button === 0 && camState.isDragging;
       camState.isDragging = false;
       camState.isPanning = false;
@@ -1398,6 +1555,11 @@ window.Scene3D = (function () {
     applySeason,
     setPlacementGhost,
     updatePlacementGhost,
+    updateBatchPreview,
+    clearBatchPreview,
+    setBatchDrawMode,
+    cancelDragBuild,
+    refreshBuildGridColors,
     showRangeIndicator,
     hideRangeIndicator,
     rotateCamera,

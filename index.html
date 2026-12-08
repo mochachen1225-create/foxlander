@@ -43,7 +43,19 @@
             <button type="button" class="pill" data-val="large">大島</button>
           </div>
         </div>
-        <p class="hint-text">開局島上無建築，全員死亡即結束，可隨時存檔並挑戰全成就。</p>
+        <div class="option-row">
+          <label>地圖形狀（預設隨機）</label>
+          <div class="pill-group shape-pills" id="shape-group">
+            <button type="button" class="pill active" data-val="random">🎲 隨機</button>
+            <button type="button" class="pill" data-val="round">🏝️ 圓島</button>
+            <button type="button" class="pill" data-val="crescent">🌙 月牙</button>
+            <button type="button" class="pill" data-val="twin">⛰️ 雙島</button>
+            <button type="button" class="pill" data-val="archipelago">🗺️ 群島</button>
+            <button type="button" class="pill" data-val="fjord">🌊 峽灣</button>
+            <button type="button" class="pill" data-val="star">⭐ 星島</button>
+          </div>
+        </div>
+        <p class="hint-text">開局島上無建築，全員死亡即結束，可隨時存檔並挑戰銅／鐵／金全成就。</p>
       </div>
 
       <!-- 目標模式設定（30 / 60 / 120 天） -->
@@ -64,8 +76,15 @@
         </div>
       </div>
 
-      <!-- 雙人模式設定（2P） -->
+      <!-- 雙人模式設定（2P：支援同機與線上 P2P 聯機） -->
       <div id="two-player-options" class="setup-box hidden">
+        <div class="option-row">
+          <label>雙人遊玩方式</label>
+          <div class="pill-group" id="tp-play-style-group">
+            <button type="button" class="pill active" data-val="local">🖥️ 同機雙人</button>
+            <button type="button" class="pill" data-val="online">🌐 線上聯機（開房 / 加入）</button>
+          </div>
+        </div>
         <div class="level-list" id="two-player-list">
           <button type="button" class="level-card active" data-sub="coop">
             <div class="level-top"><strong>🤝 雙人合作拓荒</strong><span class="tag-easy">共享物資</span></div>
@@ -76,7 +95,21 @@
             <div class="level-desc">P1 與 P2 各自管理獨立物資與小隊，30 天後比拚人口、建築與幸福總分！</div>
           </button>
         </div>
-        <p class="hint-text">操作提示：點擊頂部 P1/P2 或按 <strong>Tab</strong> 鍵切換操作玩家；WASD 與方向鍵皆可移動視角。</p>
+
+        <!-- 線上聯機房間面板 -->
+        <div id="online-lobby-box" class="online-lobby-box hidden">
+          <div class="online-row">
+            <button id="btn-host-room" class="btn-primary online-btn" type="button">🏠 我當房主（P1 開房）</button>
+          </div>
+          <div class="online-divider">或輸入朋友的 6 碼房間碼加入（P2 藍狐隊）</div>
+          <div class="online-join-row">
+            <input id="input-room-code" class="room-code-input" type="text" maxlength="6" placeholder="輸入 6 碼房間碼，例如 A8K3P2" autocomplete="off" />
+            <button id="btn-join-room" class="btn-secondary online-join-btn" type="button">🚪 加入房間</button>
+          </div>
+          <div id="online-lobby-status" class="online-status-text">支援跨裝置網路 P2P 聯機（零伺服器），也能在同一台電腦開兩個分頁直接雙人連線！</div>
+        </div>
+
+        <p class="hint-text" id="tp-local-hint">操作提示：點擊頂部 P1/P2 或按 <strong>Tab</strong> 鍵切換操作玩家；WASD 與方向鍵皆可移動視角。</p>
       </div>
 
       <div class="start-actions">
@@ -93,6 +126,7 @@
       <div class="hud-group brand-mini">
         <span class="season-pill" id="hud-season">🌸 春天</span>
         <span class="day-text" id="hud-day">第 1 天</span>
+        <span class="shape-badge" id="hud-shape" title="本局隨機生成的地圖形狀">🏝️ 圓島</span>
         <span class="goal-badge hidden" id="hud-goal">目標：30 天</span>
       </div>
 
@@ -100,6 +134,14 @@
       <div class="hud-group two-player-bar hidden" id="two-player-bar">
         <button type="button" class="p-switch-btn p1 active" id="btn-p1" title="切換為 P1 橘狐隊（或按 Tab）">🦊 P1 <span id="p1-score"></span></button>
         <button type="button" class="p-switch-btn p2" id="btn-p2" title="切換為 P2 藍狐隊（或按 Tab）">🦊 P2 <span id="p2-score"></span></button>
+      </div>
+
+      <!-- 線上聯機狀態徽章列 -->
+      <div class="hud-group net-status-bar hidden" id="net-status-bar">
+        <span class="net-dot" id="net-dot">🟡</span>
+        <span class="net-room-label">房號 <strong id="net-room-code">------</strong></span>
+        <button type="button" class="net-mini-btn" id="btn-copy-room" title="複製房間碼給朋友">📋</button>
+        <button type="button" class="net-mini-btn" id="btn-toggle-chat" title="開啟雙人快捷聊天">💬</button>
       </div>
 
       <div class="hud-group resources-bar">
@@ -141,9 +183,24 @@
 
     <!-- 放置模式 / 採集範圍設定提示條 -->
     <div id="build-banner" class="build-banner hidden">
-      <span id="build-banner-text">點擊島嶼平地放置建築（右鍵或按 ESC 取消）</span>
+      <span id="build-banner-text">點擊島嶼平地放置建築（長按拖曳可畫一大格，右鍵或 ESC 取消）</span>
       <div id="orchard-size-picker" class="orchard-size-picker hidden"></div>
+      <button id="btn-toggle-batch" class="batch-toggle-btn" type="button" title="開啟後直接左鍵拖曳畫一大格；未開啟也可長按 0.22 秒後拖曳">📐 畫大格</button>
       <button id="btn-cancel-build" type="button">取消</button>
+    </div>
+
+    <!-- 雙人聯機快捷聊天浮動列 -->
+    <div id="net-chat-bar" class="net-chat-bar hidden">
+      <div class="net-quick-row">
+        <button type="button" class="net-quick-btn" data-msg="🪵 缺木頭，幫忙砍樹！">🪵 缺木頭</button>
+        <button type="button" class="net-quick-btn" data-msg="🍎 食物快不夠啦！">🍎 缺食物</button>
+        <button type="button" class="net-quick-btn" data-msg="🏠 我來蓋房子！">🏠 我蓋房</button>
+        <button type="button" class="net-quick-btn" data-msg="🦊 收到，馬上支援！">🦊 收到</button>
+      </div>
+      <div class="net-chat-input-row">
+        <input id="net-chat-input" type="text" maxlength="60" placeholder="輸入訊息給隊友（Enter 送出）" />
+        <button id="btn-send-chat" type="button">送出</button>
+      </div>
     </div>
 
     <!-- 左上角事件紀錄 -->
@@ -195,12 +252,19 @@
     </div>
   </div>
 
-  <!-- 成就彈窗 -->
+  <!-- 成就彈窗（銅 / 鐵 / 金多階級成就） -->
   <div id="ach-modal" class="modal-backdrop hidden">
-    <div class="modal-card">
+    <div class="modal-card modal-wide">
       <div class="panel-header">
-        <h3>🏆 孤島成就</h3>
+        <h3>🏆 孤島成就（銅・鐵・金）</h3>
         <button class="close-x" data-close-modal="ach-modal" type="button">✕</button>
+      </div>
+      <div id="ach-summary" class="ach-summary"></div>
+      <div class="ach-filter-row" id="ach-filter-row">
+        <button type="button" class="ach-filter-btn active" data-tier="all">全部</button>
+        <button type="button" class="ach-filter-btn" data-tier="bronze">🥉 銅牌</button>
+        <button type="button" class="ach-filter-btn" data-tier="iron">⛓️ 鐵牌</button>
+        <button type="button" class="ach-filter-btn" data-tier="gold">🥇 金牌</button>
       </div>
       <div id="ach-list-body" class="ach-list"></div>
     </div>
@@ -223,10 +287,12 @@
   <!-- 浮動 Toast 提示 -->
   <div id="toast-container"></div>
 
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="js/config.js"></script>
   <script src="js/island.js"></script>
   <script src="js/scene3d.js"></script>
   <script src="js/sim.js"></script>
+  <script src="js/net.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>
