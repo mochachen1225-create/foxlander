@@ -3,7 +3,7 @@ window.GAME_CONFIG = {
   SAVE_KEY: 'foxylinders_save_v3',
   DAYS_PER_YEAR: 120,
   DAYS_PER_SEASON: 30, // 一年 120 天，分四季（每季 30 天）
-  SECONDS_PER_DAY: 10, // 1x 速度下 10 秒為一天，搭配 x2/x4/x8/x16 倍速
+  SECONDS_PER_DAY: 60, // 1x 速度下 60 秒（1 分鐘）為一天，搭配 x2/x4/x8/x16 倍速
 
   SEASONS: [
     {
