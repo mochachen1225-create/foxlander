@@ -57,6 +57,8 @@ window.FoxSim = (function () {
       sleepingOutside: false,
       jobBuildingId: null,
       state: 'idle',
+      action: 'idle_stand',
+      idlePose: 'stand',
       targetResId: null,
       workTimer: 0,
       carrying: 0,
@@ -2545,21 +2547,67 @@ window.FoxSim = (function () {
 
     // 防止任何兩隻狐狸重疊在一起
     resolveFoxSeparation();
+
+    // 同步每隻狐狸的 7 大視覺動作狀態（站立 / 四肢行走 / 趴下 / 睡覺 / 砍樹 / 煮飯 / 搬運）
+    for (const fox of state.foxes) {
+      fox.action = computeFoxAction(fox);
+    }
+  }
+
+  function computeFoxAction(fox) {
+    if (fox.sleepingOutside) return 'sleep';
+    if (fox.state === 'resting' && !fox.isMoving) return 'sleep';
+    if (fox.carrying > 0) return 'carry';
+    if (fox.isMoving) return 'walk_quadruped';
+
+    if (fox.jobBuildingId) {
+      const b = state.buildings.find((x) => x.id === fox.jobBuildingId);
+      if (b) {
+        if (b.status === 'building' || b.status === 'demolishing') return 'chop';
+        if (fox.state === 'planting_tree') return 'chop';
+        if (fox.state === 'harvesting') {
+          if (b.type === 'kitchen' || b.type === 'windmill') return 'cook';
+          return 'chop';
+        }
+        if (b.type === 'farm' && b.farmStage && b.farmStage !== 'waiting_season' && b.farmStage !== 'growing') {
+          return 'chop';
+        }
+      }
+    }
+
+    if (fox.idlePose === 'lie') return 'lie_down';
+    return 'idle_stand';
   }
 
   function wanderAround(fox, cx, cz, dt, speed) {
     fox.wanderTimer -= dt;
     if (fox.wanderTimer <= 0) {
-      const ang = Math.random() * Math.PI * 2;
-      const dist = 1.0 + Math.random() * 3.0;
-      const nx = cx + Math.cos(ang) * dist;
-      const nz = cz + Math.sin(ang) * dist;
-      const t = worldToTile(nx, nz);
-      if (t && isWalkableTile(t) && canFoxReach(fox, nx, nz, false)) {
-        fox.wanderX = nx;
-        fox.wanderZ = nz;
+      const roll = Math.random();
+      if (roll < 0.34) {
+        // 原地趴下歇息一會兒
+        fox.wanderX = fox.x;
+        fox.wanderZ = fox.z;
+        fox.idlePose = 'lie';
+        fox.wanderTimer = 3.2 + Math.random() * 3.0;
+      } else if (roll < 0.58) {
+        // 原地直立站著東張西望
+        fox.wanderX = fox.x;
+        fox.wanderZ = fox.z;
+        fox.idlePose = 'stand';
+        fox.wanderTimer = 2.0 + Math.random() * 2.2;
+      } else {
+        fox.idlePose = 'stand';
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 1.0 + Math.random() * 3.0;
+        const nx = cx + Math.cos(ang) * dist;
+        const nz = cz + Math.sin(ang) * dist;
+        const t = worldToTile(nx, nz);
+        if (t && isWalkableTile(t) && canFoxReach(fox, nx, nz, false)) {
+          fox.wanderX = nx;
+          fox.wanderZ = nz;
+        }
+        fox.wanderTimer = 2.6 + Math.random() * 3.2;
       }
-      fox.wanderTimer = 2.4 + Math.random() * 3.2;
     }
     moveFoxToward(fox, fox.wanderX, fox.wanderZ, dt, speed, false);
   }

@@ -47,8 +47,64 @@ window.Scene3D = (function () {
     'assets/models/characters/fox_adult_p1.glb'
   ];
   const BUILDING_MODEL_FILL_RATIO = 0.85; // 建築佔格寬度比例（82%~88%，留出微幅邊距）
-  const FOX_GLB_TARGET_HEIGHT = 0.72;     // 成年狐狸（scale=1.0）場景目標高度
+  const FOX_GLB_TARGET_HEIGHT = 0.78;     // 高瘦成年狐狸（scale=1.0）場景目標高度
   let lastGhostTint = null;
+
+  // 手繪線條繪本風：柔和深棕墨線輪廓（延遲建立並共用單一材質以維持低 Draw-Call 與高流暢度）
+  let inkLineMat = null;
+  function getInkLineMat() {
+    if (!inkLineMat && typeof THREE !== 'undefined') {
+      inkLineMat = new THREE.LineBasicMaterial({
+        color: 0x4a3528,
+        transparent: true,
+        opacity: 0.48
+      });
+    }
+    return inkLineMat;
+  }
+
+  function addInkOutline(mesh, thresholdAngle) {
+    const mat = getInkLineMat();
+    if (!mesh || !mesh.geometry || !mat) return mesh;
+    const edges = new THREE.EdgesGeometry(mesh.geometry, thresholdAngle || 28);
+    const line = new THREE.LineSegments(edges, mat);
+    line.raycast = function () {}; // 輪廓線不攔截滑鼠點擊拾取
+    mesh.add(line);
+    return mesh;
+  }
+
+  function cloneGlbWithSkeleton(source) {
+    let hasSkinned = false;
+    source.traverse((o) => {
+      if (o.isSkinnedMesh) hasSkinned = true;
+    });
+    if (!hasSkinned) return source.clone(true);
+
+    // 支援 Three.js r147 無需外部 SkeletonUtils 的 SkinnedMesh 安全複製
+    const sourceLookup = new Map();
+    const cloneLookup = new Map();
+    const clone = source.clone(true);
+
+    const parallelTraverse = (a, b, cb) => {
+      cb(a, b);
+      for (let i = 0; i < a.children.length; i++) {
+        if (b.children[i]) parallelTraverse(a.children[i], b.children[i], cb);
+      }
+    };
+    parallelTraverse(source, clone, (sNode, cNode) => {
+      sourceLookup.set(cNode, sNode);
+      cloneLookup.set(sNode, cNode);
+    });
+
+    clone.traverse((node) => {
+      if (!node.isSkinnedMesh) return;
+      const srcMesh = sourceLookup.get(node);
+      if (!srcMesh || !srcMesh.skeleton) return;
+      const newBones = srcMesh.skeleton.bones.map((b) => cloneLookup.get(b) || b);
+      node.bind(new THREE.Skeleton(newBones, srcMesh.skeleton.boneInverses.slice()), node.matrixWorld);
+    });
+    return clone;
+  }
 
   function getGltfLoader() {
     if (!gltfLoader && typeof THREE !== 'undefined' && typeof THREE.GLTFLoader === 'function') {
@@ -79,6 +135,11 @@ window.Scene3D = (function () {
     return entry && entry.status === 'ready' ? entry.scene : null;
   }
 
+  function getCachedGlbAnimations(url) {
+    const entry = glbCache.get(url);
+    return entry && entry.status === 'ready' && Array.isArray(entry.animations) ? entry.animations : [];
+  }
+
   function isGlbMissing(url) {
     const entry = glbCache.get(url);
     return !!(entry && entry.status === 'missing');
@@ -102,7 +163,7 @@ window.Scene3D = (function () {
       return;
     }
 
-    const entry = { status: 'loading', scene: null, cbs: onDone ? [onDone] : [] };
+    const entry = { status: 'loading', scene: null, animations: [], cbs: onDone ? [onDone] : [] };
     glbCache.set(url, entry);
 
     loader.load(
@@ -118,6 +179,7 @@ window.Scene3D = (function () {
         normalizeGlbMaterials(modelRoot);
         entry.status = 'ready';
         entry.scene = modelRoot;
+        entry.animations = Array.isArray(gltf.animations) ? gltf.animations : [];
         const cbs = entry.cbs.splice(0);
         for (const cb of cbs) cb(modelRoot);
       },
@@ -229,9 +291,9 @@ window.Scene3D = (function () {
     return wrapper;
   }
 
-  function buildNormalizedFoxGlb(templateScene) {
+  function buildNormalizedFoxGlb(templateScene, animations) {
     const wrapper = new THREE.Group();
-    const clone = templateScene.clone(true);
+    const clone = cloneGlbWithSkeleton(templateScene);
     clone.updateMatrixWorld(true);
     const rawBox = new THREE.Box3().setFromObject(clone);
     const rawSize = new THREE.Vector3();
@@ -251,6 +313,23 @@ window.Scene3D = (function () {
 
     wrapper.add(clone);
     wrapper.userData.isGlbModel = true;
+
+    // 若 .glb 內含綁骨動畫片段（idle_stand / walk_quadruped / lie_down / sleep / chop / cook / carry）自動掛載 AnimationMixer
+    if (Array.isArray(animations) && animations.length > 0) {
+      const mixer = new THREE.AnimationMixer(clone);
+      const actions = {};
+      for (const clip of animations) {
+        if (!clip || !clip.name) continue;
+        const key = clip.name.toLowerCase().trim();
+        actions[key] = mixer.clipAction(clip);
+      }
+      wrapper.userData.animCtrl = {
+        mixer,
+        actions,
+        currentName: null
+      };
+    }
+
     return wrapper;
   }
 
@@ -887,6 +966,55 @@ window.Scene3D = (function () {
     return grp;
   }
 
+  // 房前屋頂狐狸頭標誌（簡約手繪低多邊形幾何風，統一掛於帶屋頂建築的前山牆）
+  function createRoofFoxHeadEmblem(scale) {
+    const s = scale || 1.0;
+    const emblem = new THREE.Group();
+    const orangeMat = new THREE.MeshStandardMaterial({ color: 0xe68449, roughness: 0.88, flatShading: true });
+    const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff5e4, roughness: 0.9, flatShading: true });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x453025, roughness: 0.78, flatShading: true });
+
+    const plaque = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.04), new THREE.MeshStandardMaterial({ color: 0x7b5334, roughness: 0.92, flatShading: true })));
+    plaque.position.set(0, 0, -0.02);
+    emblem.add(plaque);
+
+    const head = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.08), orangeMat));
+    head.position.set(0, 0.01, 0.02);
+    emblem.add(head);
+
+    const cheeks = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.06, 0.075), creamMat);
+    cheeks.position.set(0, -0.035, 0.032);
+    emblem.add(cheeks);
+
+    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.09, 4), creamMat);
+    snout.rotation.x = Math.PI / 2;
+    snout.rotation.y = Math.PI / 4;
+    snout.position.set(0, -0.03, 0.085);
+    emblem.add(snout);
+
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.022, 0.022), darkMat);
+    nose.position.set(0, -0.028, 0.125);
+    emblem.add(nose);
+
+    const earGeo = new THREE.ConeGeometry(0.042, 0.1, 4);
+    for (const sx of [-1, 1]) {
+      const ear = addInkOutline(new THREE.Mesh(earGeo, orangeMat));
+      ear.position.set(sx * 0.062, 0.105, 0.02);
+      ear.rotation.z = -sx * 0.18;
+      const earTip = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.045, 4), darkMat);
+      earTip.position.set(0, 0.035, 0);
+      ear.add(earTip);
+      emblem.add(ear);
+
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.015), darkMat);
+      eye.position.set(sx * 0.046, 0.018, 0.064);
+      emblem.add(eye);
+    }
+
+    emblem.scale.setScalar(s);
+    return emblem;
+  }
+
   function createBuildingVisual(type, level, extra) {
     const grp = new THREE.Group();
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x9c6c42, roughness: 0.85, flatShading: true });
@@ -928,18 +1056,37 @@ window.Scene3D = (function () {
       chim.position.set(-0.22, bodyH + 0.24, -0.15);
       chim.castShadow = true;
       grp.add(chim);
+
+      const foxEmblem = createRoofFoxHeadEmblem(0.88);
+      foxEmblem.position.set(0, bodyH + 0.12, bodyW * 0.44);
+      grp.add(foxEmblem);
     } else if (type === 'warehouse') {
       const scale = 1 + (level - 1) * 0.16;
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.86 * scale, 0.58 * scale, 0.76 * scale), woodMat);
-      base.position.y = 0.29 * scale;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.86 * scale, 0.52 * scale, 0.76 * scale), woodMat);
+      base.position.y = 0.26 * scale;
       base.castShadow = true;
       base.receiveShadow = true;
       grp.add(base);
 
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(0.94 * scale, 0.14, 0.84 * scale), roofBlue);
-      roof.position.y = 0.62 * scale;
+      // 雙坡人字屋頂＋房前屋頂山牆狐狸頭標誌
+      const whRoofW = 0.96 * scale;
+      const whRoofD = 0.84 * scale;
+      const whRoofH = 0.34 * scale;
+      const tri = new THREE.Shape();
+      tri.moveTo(-whRoofW / 2, 0);
+      tri.lineTo(whRoofW / 2, 0);
+      tri.lineTo(0, whRoofH);
+      tri.closePath();
+      const whRoofGeo = new THREE.ExtrudeGeometry(tri, { depth: whRoofD, bevelEnabled: false });
+      whRoofGeo.translate(0, 0, -whRoofD / 2);
+      const roof = new THREE.Mesh(whRoofGeo, roofOrange);
+      roof.position.y = 0.51 * scale;
       roof.castShadow = true;
       grp.add(roof);
+
+      const foxEmblem = createRoofFoxHeadEmblem(0.88 * scale);
+      foxEmblem.position.set(0, 0.65 * scale, whRoofD / 2 + 0.01);
+      grp.add(foxEmblem);
 
       const crateMat = new THREE.MeshStandardMaterial({ color: 0xc9975b, roughness: 0.8 });
       const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), crateMat);
@@ -955,6 +1102,9 @@ window.Scene3D = (function () {
       roof.rotation.y = Math.PI / 4;
       roof.position.set(-0.1, 0.6, -0.1);
       grp.add(roof);
+      const lumberFox = createRoofFoxHeadEmblem(0.68);
+      lumberFox.position.set(-0.1, 0.56, 0.14);
+      grp.add(lumberFox);
       for (let i = 0; i < 3; i++) {
         const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.46, 6), darkWood);
         log.rotation.z = Math.PI / 2;
@@ -972,6 +1122,9 @@ window.Scene3D = (function () {
       roof.position.set(-0.14, 0.59, -0.14);
       roof.castShadow = true;
       grp.add(roof);
+      const forFox = createRoofFoxHeadEmblem(0.68);
+      forFox.position.set(-0.14, 0.55, 0.08);
+      grp.add(forFox);
       // 育苗槽＋小樹苗
       const planter = new THREE.Mesh(
         new THREE.BoxGeometry(0.38, 0.1, 0.26),
@@ -1025,7 +1178,9 @@ window.Scene3D = (function () {
       const roof = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.36, 6), new THREE.MeshStandardMaterial({ color: 0x6ba655, flatShading: true }));
       roof.position.y = 0.56;
       roof.castShadow = true;
-      grp.add(hut, roof);
+      const foragerFox = createRoofFoxHeadEmblem(0.68);
+      foragerFox.position.set(0, 0.52, 0.28);
+      grp.add(hut, roof, foragerFox);
     } else if (type === 'farm') {
       const stage = (extra && extra.farmStage) || 'growing';
       const plot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.9), new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.95 }));
@@ -1349,6 +1504,9 @@ window.Scene3D = (function () {
       pavRoof.position.set(px, 0.96, pz);
       pavRoof.castShadow = true;
       grp.add(pavRoof);
+      const pavFox = createRoofFoxHeadEmblem(0.84);
+      pavFox.position.set(px, 0.9, pz + 0.38);
+      grp.add(pavFox);
 
       // 右側小水池＋發光石燈籠
       const pond = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.44, 0.05, 10), pondMat);
@@ -1401,7 +1559,9 @@ window.Scene3D = (function () {
       const roof = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.3, 4), roofBlue);
       roof.rotation.y = Math.PI / 4;
       roof.position.set(-0.12, 0.65, -0.12);
-      grp.add(cabin, roof);
+      const fishFox = createRoofFoxHeadEmblem(0.68);
+      fishFox.position.set(-0.12, 0.6, 0.08);
+      grp.add(cabin, roof, fishFox);
     } else if (type === 'campfire') {
       for (let i = 0; i < 6; i++) {
         const ang = (i / 6) * Math.PI * 2;
@@ -1465,7 +1625,9 @@ window.Scene3D = (function () {
       winR.position.set(0.48, 0.44, wZ / 2 + 0.01);
       const chim = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, 0.18), stoneMat);
       chim.position.set(0.52, 0.1 + h + 0.34, -0.14);
-      grp.add(base, body, roof, door, winL, winR, chim);
+      const clayFox = createRoofFoxHeadEmblem(1.0);
+      clayFox.position.set(0, 0.1 + h + 0.18, wZ / 2 + 0.05);
+      grp.add(base, body, roof, door, winL, winR, chim, clayFox);
     } else if (type === 'house_stone') {
       // 石鐵大宅（佔地 2×2，氣派石牆莊園＋主廳與角塔）
       const ironRoof = new THREE.MeshStandardMaterial({ color: 0x456078, roughness: 0.55, metalness: 0.25, flatShading: true });
@@ -1510,7 +1672,9 @@ window.Scene3D = (function () {
       }
       const chim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.56, 0.2), stoneMat);
       chim.position.set(0.48, 0.16 + mainH + 0.36, -0.42);
-      grp.add(base, body, roof, porch, porchRoof, door, tower, towerRoof, chim);
+      const stoneFox = createRoofFoxHeadEmblem(1.05);
+      stoneFox.position.set(0, 0.16 + 0.72, 0.66);
+      grp.add(base, body, roof, porch, porchRoof, door, tower, towerRoof, chim, stoneFox);
     } else if (type === 'bridge') {
       // 過河木橋（平鋪橋板＋兩側護欄＋水下橋墩；通行軸為 ±X，欄杆在 ±Z，按 R 可旋轉 90°）
       const deckMat = new THREE.MeshStandardMaterial({ color: 0xb67d47, roughness: 0.85, flatShading: true });
@@ -1564,7 +1728,9 @@ window.Scene3D = (function () {
       crossH.position.set(0, 0.74, 0.28);
       const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.08), redCross);
       crossV.position.set(0, 0.74, 0.28);
-      grp.add(body, roof, crossH, crossV);
+      const clinicFox = createRoofFoxHeadEmblem(0.68);
+      clinicFox.position.set(0, 0.64, 0.42);
+      grp.add(body, roof, crossH, crossV, clinicFox);
     } else if (type === 'hospital') {
       // 孤島醫院（佔地 2×1：雙開間雙層大型醫療中心＋門廊＋對稱暖光窗＋屋頂紅十字看板）
       const whiteWall = new THREE.MeshStandardMaterial({ color: 0xfafcff, roughness: 0.72, flatShading: true });
@@ -1610,7 +1776,9 @@ window.Scene3D = (function () {
       crossH.position.set(0, 1.22, 0);
       const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.34, 0.14), redCross);
       crossV.position.set(0, 1.22, 0);
-      grp.add(signPad, crossH, crossV);
+      const hospFox = createRoofFoxHeadEmblem(0.84);
+      hospFox.position.set(0, 0.96, 0.44);
+      grp.add(signPad, crossH, crossV, hospFox);
     }
 
     // 雙人模式隊伍小旗標（P1 橘紅 / P2 天藍）
@@ -1805,72 +1973,207 @@ window.Scene3D = (function () {
     const grp = new THREE.Group();
     const isElder = fox.stage === 'elder';
     const isP2 = getFoxTeamKey(fox) === 'p2';
-    const baseFurColor = isP2 ? (isElder ? 0xa9c4d9 : 0x4b9ce2) : (isElder ? 0xd8a882 : 0xe86e2c);
-    const furMat = new THREE.MeshStandardMaterial({ color: baseFurColor, roughness: 0.78, flatShading: true });
-    const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff6e8, roughness: 0.82, flatShading: true });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x2b2019, roughness: 0.6 });
+    const baseFurColor = isP2 ? (isElder ? 0xa9c4d9 : 0x76a8dc) : (isElder ? 0xd8a882 : 0xee8e52);
+    const sockColor = isP2 ? 0x384d66 : 0x4e3629;
+    const furMat = new THREE.MeshStandardMaterial({ color: baseFurColor, roughness: 0.88, flatShading: true });
+    const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff6e8, roughness: 0.9, flatShading: true });
+    const darkMat = new THREE.MeshStandardMaterial({ color: sockColor, roughness: 0.78, flatShading: true });
+    const blushMat = new THREE.MeshStandardMaterial({ color: 0xf4a5ae, roughness: 0.9, flatShading: true });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8f5d38, roughness: 0.88, flatShading: true });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.85, flatShading: true });
+    const zzzMat = new THREE.MeshStandardMaterial({ color: 0xf7fbff, emissive: 0x9ec5fe, emissiveIntensity: 0.55, roughness: 0.6 });
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.36), furMat);
-    body.position.y = 0.2;
+    // 高瘦手繪線條多關節骨架（站立總高 ~0.78，支援 7 大動作平滑切換）
+    const rigRoot = new THREE.Group();
+    rigRoot.name = 'rigRoot';
+    grp.add(rigRoot);
+
+    // 髖部樞軸（站立時 y=0.28，行走四肢俯下時繞此處前傾）
+    const torso = new THREE.Group();
+    torso.name = 'torso';
+    torso.position.set(0, 0.28, 0);
+    rigRoot.add(torso);
+
+    // 修長身軀與奶油白胸腹
+    const body = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.13), furMat));
+    body.position.set(0, 0.14, 0);
     body.castShadow = true;
-    grp.add(body);
+    torso.add(body);
 
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.1), creamMat);
-    chest.position.set(0, 0.18, 0.16);
-    grp.add(chest);
+    const belly = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.22, 0.04), creamMat);
+    belly.position.set(0, 0.13, 0.056);
+    torso.add(belly);
 
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.24), furMat);
-    head.position.set(0, 0.35, 0.2);
+    // 頭部樞軸（位於肩膀上方 y=0.29）
+    const headPivot = new THREE.Group();
+    headPivot.name = 'headPivot';
+    headPivot.position.set(0, 0.29, 0.01);
+    torso.add(headPivot);
+
+    const head = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.17, 0.18), furMat));
+    head.position.set(0, 0.095, 0);
     head.castShadow = true;
-    grp.add(head);
+    headPivot.add(head);
 
-    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.16, 4), creamMat);
+    const cheekBar = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.068, 0.145), creamMat);
+    cheekBar.position.set(0, 0.05, 0.025);
+    headPivot.add(cheekBar);
+
+    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.11, 4), creamMat);
     snout.rotation.x = Math.PI / 2;
     snout.rotation.y = Math.PI / 4;
-    snout.position.set(0, 0.32, 0.36);
-    grp.add(snout);
+    snout.position.set(0, 0.058, 0.125);
+    headPivot.add(snout);
 
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.03, 5, 5), darkMat);
-    nose.position.set(0, 0.32, 0.44);
-    grp.add(nose);
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.022, 0.022), darkMat);
+    nose.position.set(0, 0.064, 0.176);
+    headPivot.add(nose);
 
-    const earGeo = new THREE.ConeGeometry(0.065, 0.15, 4);
-    const earL = new THREE.Mesh(earGeo, furMat);
-    earL.position.set(-0.085, 0.5, 0.19);
-    earL.rotation.z = 0.16;
-    const earR = new THREE.Mesh(earGeo, furMat);
-    earR.position.set(0.085, 0.5, 0.19);
-    earR.rotation.z = -0.16;
-    grp.add(earL, earR);
+    const earGeo = new THREE.ConeGeometry(0.052, 0.145, 4);
+    const earTipGeo = new THREE.ConeGeometry(0.028, 0.055, 4);
+    for (const sx of [-1, 1]) {
+      const ear = addInkOutline(new THREE.Mesh(earGeo, furMat));
+      ear.position.set(sx * 0.072, 0.225, -0.01);
+      ear.rotation.z = -sx * 0.14;
+      ear.castShadow = true;
+      const earTip = new THREE.Mesh(earTipGeo, darkMat);
+      earTip.position.set(0, 0.048, 0);
+      ear.add(earTip);
+      headPivot.add(ear);
 
-    const eyeGeo = new THREE.SphereGeometry(0.024, 5, 5);
-    const eyeL = new THREE.Mesh(eyeGeo, darkMat);
-    eyeL.position.set(-0.07, 0.38, 0.32);
-    const eyeR = new THREE.Mesh(eyeGeo, darkMat);
-    eyeR.position.set(0.07, 0.38, 0.32);
-    grp.add(eyeL, eyeR);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.018, 5, 5), darkMat);
+      eye.position.set(sx * 0.052, 0.105, 0.092);
+      headPivot.add(eye);
 
-    const tailGrp = new THREE.Group();
-    tailGrp.position.set(0, 0.22, -0.18);
-    const tailBase = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 5), furMat);
-    tailBase.rotation.x = -Math.PI * 0.65;
-    tailBase.position.set(0, 0.05, -0.12);
-    tailBase.castShadow = true;
-    const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.14, 5), creamMat);
-    tailTip.rotation.x = -Math.PI * 0.65;
-    tailTip.position.set(0, 0.1, -0.27);
-    tailGrp.add(tailBase, tailTip);
-    tailGrp.name = 'tail';
-    grp.add(tailGrp);
-
-    const legGeo = new THREE.BoxGeometry(0.06, 0.12, 0.06);
-    for (const [lx, ly, lz] of [[-0.08, 0.06, 0.12], [0.08, 0.06, 0.12], [-0.08, 0.06, -0.12], [0.08, 0.06, -0.12]]) {
-      const leg = new THREE.Mesh(legGeo, darkMat);
-      leg.position.set(lx, ly, lz);
-      grp.add(leg);
+      const blush = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.018, 0.012), blushMat);
+      blush.position.set(sx * 0.076, 0.072, 0.092);
+      headPivot.add(blush);
     }
 
-    return { group: grp, furMat };
+    // 蓬鬆長尾巴樞軸
+    const tailPivot = new THREE.Group();
+    tailPivot.name = 'tail';
+    tailPivot.position.set(0, 0.04, -0.075);
+    const tailBase = addInkOutline(new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 5), furMat));
+    tailBase.rotation.x = -Math.PI * 0.68;
+    tailBase.position.set(0, 0.03, -0.11);
+    tailBase.castShadow = true;
+    const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.12, 5), creamMat);
+    tailTip.rotation.x = -Math.PI * 0.68;
+    tailTip.position.set(0, 0.068, -0.235);
+    tailPivot.add(tailBase, tailTip);
+    torso.add(tailPivot);
+
+    // 細長雙臂（肩部樞軸 y=0.25，向下延伸，帶經典深棕小腳襪）
+    function makeLimb(isArm) {
+      const pivot = new THREE.Group();
+      const upperLen = isArm ? 0.14 : 0.16;
+      const lowerLen = isArm ? 0.1 : 0.12;
+      const thickness = isArm ? 0.044 : 0.052;
+      const upper = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(thickness, upperLen, thickness), furMat));
+      upper.position.y = -upperLen / 2;
+      upper.castShadow = true;
+      const lower = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(thickness * 0.96, lowerLen, thickness * 0.96), darkMat));
+      lower.position.y = -upperLen - lowerLen / 2 + 0.005;
+      lower.castShadow = true;
+      pivot.add(upper, lower);
+      return pivot;
+    }
+
+    const armL = makeLimb(true);
+    armL.name = 'armL';
+    armL.position.set(-0.105, 0.25, 0);
+    const armR = makeLimb(true);
+    armR.name = 'armR';
+    armR.position.set(0.105, 0.25, 0);
+    torso.add(armL, armR);
+
+    // 砍樹小斧頭（附在右手末端，chop 動作時顯示）
+    const axeProp = new THREE.Group();
+    axeProp.name = 'axeProp';
+    axeProp.position.set(0, -0.22, 0.04);
+    const axeHandle = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.24, 0.024), woodMat);
+    axeHandle.position.set(0, 0.06, 0.06);
+    axeHandle.rotation.x = Math.PI * 0.36;
+    const axeHead = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.085, 0.11), stoneMat));
+    axeHead.position.set(0, 0.13, 0.16);
+    axeProp.add(axeHandle, axeHead);
+    axeProp.visible = false;
+    armR.add(axeProp);
+
+    // 煮飯木湯勺（附在右手末端，cook 動作時顯示）
+    const ladleProp = new THREE.Group();
+    ladleProp.name = 'ladleProp';
+    ladleProp.position.set(0, -0.22, 0.04);
+    const ladleStick = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.28, 0.022), woodMat);
+    ladleStick.position.set(0, 0.02, 0.09);
+    ladleStick.rotation.x = Math.PI * 0.42;
+    const ladleCup = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 5), woodMat);
+    ladleCup.scale.set(1, 0.6, 1.2);
+    ladleCup.position.set(0, 0.06, 0.22);
+    ladleProp.add(ladleStick, ladleCup);
+    ladleProp.visible = false;
+    armR.add(ladleProp);
+
+    // 細長雙腿（掛在 rigRoot 髖部 y=0.28，向下觸地 y=0）
+    const legL = makeLimb(false);
+    legL.name = 'legL';
+    legL.position.set(-0.052, 0.28, 0);
+    const legR = makeLimb(false);
+    legR.name = 'legR';
+    legR.position.set(0.052, 0.28, 0);
+    rigRoot.add(legL, legR);
+
+    // 睡覺浮動 Zzz 提示粒子
+    const zzzGroup = new THREE.Group();
+    zzzGroup.name = 'zzzGroup';
+    for (let i = 0; i < 3; i++) {
+      const zDot = new THREE.Mesh(new THREE.BoxGeometry(0.04 + i * 0.015, 0.04 + i * 0.015, 0.02), zzzMat);
+      zDot.position.set(0.06 + i * 0.055, 0.32 + i * 0.1, 0.02);
+      zzzGroup.add(zDot);
+    }
+    zzzGroup.visible = false;
+    grp.add(zzzGroup);
+
+    return {
+      group: grp,
+      furMat,
+      parts: { rigRoot, torso, headPivot, tailPivot, armL, armR, legL, legR, axeProp, ladleProp, zzzGroup }
+    };
+  }
+
+  function playFoxGlbAction(animCtrl, actionName) {
+    if (!animCtrl || !animCtrl.actions) return;
+    const wanted = (actionName || 'idle_stand').toLowerCase();
+    const fallbackOrder = [
+      wanted,
+      wanted === 'sleep' ? 'lie_down' : null,
+      wanted === 'cook' ? 'chop' : null,
+      wanted === 'carry' ? 'walk_quadruped' : null,
+      'idle_stand',
+      'idle'
+    ].filter(Boolean);
+
+    let targetKey = null;
+    for (const key of fallbackOrder) {
+      if (animCtrl.actions[key]) {
+        targetKey = key;
+        break;
+      }
+    }
+    if (!targetKey) {
+      const keys = Object.keys(animCtrl.actions);
+      if (keys.length) targetKey = keys[0];
+    }
+    if (!targetKey || animCtrl.currentName === targetKey) return;
+
+    const nextAct = animCtrl.actions[targetKey];
+    const prevAct = animCtrl.currentName ? animCtrl.actions[animCtrl.currentName] : null;
+    nextAct.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+    if (prevAct && prevAct !== nextAct) {
+      prevAct.crossFadeTo(nextAct, 0.22, false);
+    }
+    animCtrl.currentName = targetKey;
   }
 
   function applyFoxGlbToGroup(grp, fox) {
@@ -1887,16 +2190,19 @@ window.Scene3D = (function () {
       if (grp.userData.glbUrl === loadedUrl) return;
 
       while (visualRoot.children.length) visualRoot.remove(visualRoot.children[0]);
-      const glbModel = buildNormalizedFoxGlb(templateScene);
+      const anims = getCachedGlbAnimations(loadedUrl);
+      const glbModel = buildNormalizedFoxGlb(templateScene, anims);
       glbModel.traverse((c) => {
         if (c.isMesh) c.userData = { kind: 'fox', foxId: fox.id };
       });
       visualRoot.add(glbModel);
       grp.userData.glbUrl = loadedUrl;
+      grp.userData.procParts = null;
+      grp.userData.animCtrl = glbModel.userData.animCtrl || null;
       grp.userData.badgeBaseY = FOX_GLB_TARGET_HEIGHT + 0.16;
 
       const carryBox = grp.getObjectByName('carryBox');
-      if (carryBox) carryBox.position.y = FOX_GLB_TARGET_HEIGHT + 0.06;
+      if (carryBox) carryBox.position.set(0, FOX_GLB_TARGET_HEIGHT * 0.62, 0.18);
       const sickBadge = grp.getObjectByName('sickBadge');
       if (sickBadge) sickBadge.position.y = grp.userData.badgeBaseY;
     };
@@ -1913,11 +2219,11 @@ window.Scene3D = (function () {
     const proc = createProceduralFoxVisual(fox);
     visualRoot.add(proc.group);
 
-    const carryBox = new THREE.Mesh(
-      new THREE.BoxGeometry(0.15, 0.15, 0.15),
-      new THREE.MeshStandardMaterial({ color: 0xd9a15b, roughness: 0.7 })
-    );
-    carryBox.position.set(0, 0.62, 0.1);
+    const carryBox = addInkOutline(new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.15, 0.16),
+      new THREE.MeshStandardMaterial({ color: 0xd9a15b, roughness: 0.82, flatShading: true })
+    ));
+    carryBox.position.set(0, 0.5, 0.18);
     carryBox.visible = false;
     carryBox.name = 'carryBox';
     grp.add(carryBox);
@@ -1927,7 +2233,7 @@ window.Scene3D = (function () {
       new THREE.OctahedronGeometry(0.09, 0),
       new THREE.MeshStandardMaterial({ color: 0xe63946, emissive: 0xc1121f, emissiveIntensity: 0.7 })
     );
-    sickBadge.position.set(0, 0.78, 0);
+    sickBadge.position.set(0, 0.92, 0);
     sickBadge.visible = false;
     sickBadge.name = 'sickBadge';
     grp.add(sickBadge);
@@ -1942,8 +2248,10 @@ window.Scene3D = (function () {
       owner: fox.owner || 1,
       team: fox.team,
       furMat: proc.furMat,
+      procParts: proc.parts,
+      animCtrl: null,
       glbUrl: null,
-      badgeBaseY: 0.78
+      badgeBaseY: 0.92
     };
 
     const stageCfg = window.GAME_CONFIG.LIFE_STAGES[fox.stage];
@@ -1954,6 +2262,141 @@ window.Scene3D = (function () {
 
     // 若對應狐狸 .glb 已快取會立刻替換；尚未載好則背景載入後無縫替換
     applyFoxGlbToGroup(grp, fox);
+  }
+
+  function animateProceduralFox(parts, action, foxId, isMoving) {
+    const t = clockTime;
+    const phase = t * 10 + foxId * 1.7;
+    const smooth = 0.24;
+    const lerp = (cur, dst) => cur + (dst - cur) * smooth;
+
+    let rootY = 0;
+    let rootRotZ = 0;
+    let torsoRotX = 0;
+    let torsoRotY = 0;
+    let headRotX = 0;
+    let headRotY = 0;
+    let armLX = 0;
+    let armRX = 0;
+    let armLZ = 0.18;
+    let armRZ = -0.18;
+    let legLX = 0;
+    let legRX = 0;
+    let tailX = 0;
+    let tailY = Math.sin(t * 5.2 + foxId) * 0.24;
+
+    parts.axeProp.visible = action === 'chop';
+    parts.ladleProp.visible = action === 'cook';
+    parts.zzzGroup.visible = action === 'sleep';
+
+    if (action === 'walk_quadruped') {
+      // 四肢奔走：身體水平俯下、頭抬平看前方、前後四肢對角交錯擺動
+      const stride = Math.sin(phase * 1.25);
+      rootY = -0.1 + Math.abs(Math.sin(phase * 1.25)) * 0.045;
+      torsoRotX = 1.32;
+      headRotX = -1.12;
+      armLX = -1.28 + stride * 0.62;
+      armRX = -1.28 - stride * 0.62;
+      armLZ = 0.04;
+      armRZ = -0.04;
+      legLX = -stride * 0.68;
+      legRX = stride * 0.68;
+      tailX = -0.55;
+      tailY = Math.sin(phase * 1.1) * 0.35;
+    } else if (action === 'lie_down') {
+      // 趴下歇息：四肢收攏貼地、頭微抬張望
+      rootY = -0.22;
+      torsoRotX = 1.42;
+      headRotX = -1.18;
+      headRotY = Math.sin(t * 1.3 + foxId) * 0.25;
+      armLX = -2.4;
+      armRX = -2.4;
+      armLZ = 0.1;
+      armRZ = -0.1;
+      legLX = -1.25;
+      legRX = -1.25;
+      tailX = -0.7;
+      tailY = Math.sin(t * 2.4 + foxId) * 0.22;
+    } else if (action === 'sleep') {
+      // 睡覺：低頭趴臥蜷縮＋慢呼吸＋浮動 Zzz
+      const breath = Math.sin(t * 2.2 + foxId) * 0.015;
+      rootY = -0.23 + breath;
+      rootRotZ = 0.14;
+      torsoRotX = 1.48;
+      headRotX = -0.78;
+      headRotY = 0.35;
+      armLX = -2.35;
+      armRX = -2.35;
+      armLZ = 0.18;
+      armRZ = -0.18;
+      legLX = -1.35;
+      legRX = -1.35;
+      tailX = -0.6;
+      tailY = 0.55;
+      parts.zzzGroup.children.forEach((z, idx) => {
+        const cycle = (t * 0.75 + idx * 0.33 + foxId * 0.2) % 1;
+        z.position.y = 0.24 + cycle * 0.34;
+        z.position.x = 0.06 + Math.sin(cycle * Math.PI * 2) * 0.04 + idx * 0.03;
+        const sc = 0.65 + cycle * 0.55;
+        z.scale.setScalar(sc);
+      });
+    } else if (action === 'chop') {
+      // 砍樹／施工：站立高舉手斧反覆揮砍
+      const swing = Math.sin(t * 9.5 + foxId);
+      rootY = Math.max(0, swing) * 0.025;
+      torsoRotX = 0.12 + Math.max(0, -swing) * 0.22;
+      torsoRotY = swing * 0.14;
+      armRX = -2.05 + (swing + 1) * 0.78;
+      armLX = -1.25 + (swing + 1) * 0.45;
+      armLZ = 0.12;
+      armRZ = -0.12;
+      legLX = -0.12;
+      legRX = 0.12;
+      tailY = Math.sin(t * 9.5 + foxId) * 0.32;
+    } else if (action === 'cook') {
+      // 煮飯：站立持木勺畫圓攪拌大鍋
+      const stir = t * 6.2 + foxId;
+      torsoRotX = 0.1;
+      headRotX = 0.14 + Math.sin(stir * 0.5) * 0.08;
+      armRX = -1.15 + Math.sin(stir) * 0.22;
+      armRZ = -0.15 + Math.cos(stir) * 0.24;
+      armLX = -0.88 + Math.cos(stir) * 0.12;
+      armLZ = 0.18;
+      tailY = Math.sin(stir * 0.8) * 0.3;
+    } else if (action === 'carry') {
+      // 搬運：雙腳直立小跑步、雙手前舉托箱
+      const step = isMoving ? Math.sin(phase * 1.15) : 0;
+      rootY = isMoving ? Math.abs(step) * 0.05 : 0;
+      torsoRotX = 0.08;
+      armLX = -1.25;
+      armRX = -1.25;
+      armLZ = 0.06;
+      armRZ = -0.06;
+      legLX = step * 0.52;
+      legRX = -step * 0.52;
+      tailX = 0.15;
+    } else {
+      // idle_stand：不動時直立雙腳站立、微呼吸與輕輕張望
+      rootY = Math.sin(t * 2.6 + foxId) * 0.01;
+      headRotY = Math.sin(t * 1.1 + foxId * 2.1) * 0.22;
+      armLX = Math.sin(t * 2.6 + foxId) * 0.05;
+      armRX = -Math.sin(t * 2.6 + foxId) * 0.05;
+    }
+
+    parts.rigRoot.position.y = lerp(parts.rigRoot.position.y, rootY);
+    parts.rigRoot.rotation.z = lerp(parts.rigRoot.rotation.z, rootRotZ);
+    parts.torso.rotation.x = lerp(parts.torso.rotation.x, torsoRotX);
+    parts.torso.rotation.y = lerp(parts.torso.rotation.y, torsoRotY);
+    parts.headPivot.rotation.x = lerp(parts.headPivot.rotation.x, headRotX);
+    parts.headPivot.rotation.y = lerp(parts.headPivot.rotation.y, headRotY);
+    parts.armL.rotation.x = lerp(parts.armL.rotation.x, armLX);
+    parts.armR.rotation.x = lerp(parts.armR.rotation.x, armRX);
+    parts.armL.rotation.z = lerp(parts.armL.rotation.z, armLZ);
+    parts.armR.rotation.z = lerp(parts.armR.rotation.z, armRZ);
+    parts.legL.rotation.x = lerp(parts.legL.rotation.x, legLX);
+    parts.legR.rotation.x = lerp(parts.legR.rotation.x, legRX);
+    parts.tailPivot.rotation.x = lerp(parts.tailPivot.rotation.x, tailX);
+    parts.tailPivot.rotation.y = lerp(parts.tailPivot.rotation.y, tailY);
   }
 
   function syncFoxes(foxes) {
@@ -1979,20 +2422,42 @@ window.Scene3D = (function () {
         const isP2 = getFoxTeamKey(fox) === 'p2';
         if (mesh.userData.furMat) {
           mesh.userData.furMat.color.setHex(
-            isP2 ? (fox.stage === 'elder' ? 0xa9c4d9 : 0x4b9ce2) : (fox.stage === 'elder' ? 0xd8a882 : 0xe86e2c)
+            isP2 ? (fox.stage === 'elder' ? 0xa9c4d9 : 0x76a8dc) : (fox.stage === 'elder' ? 0xd8a882 : 0xee8e52)
           );
         }
         applyFoxGlbToGroup(mesh, fox);
       }
 
-      const bounce = fox.isMoving ? Math.abs(Math.sin(clockTime * 11 + fox.id)) * 0.12 : 0;
-      const sleepDrop = fox.sleepingOutside ? -0.08 : 0;
-      mesh.position.set(fox.x, (fox.y || 0.55) + bounce + sleepDrop, fox.z);
-      mesh.rotation.y = fox.facing || 0;
-      mesh.rotation.z = fox.sleepingOutside ? 0.55 : 0;
+      const action = fox.action || (
+        fox.sleepingOutside ? 'sleep'
+          : fox.carrying > 0 ? 'carry'
+            : fox.isMoving ? 'walk_quadruped'
+              : 'idle_stand'
+      );
 
-      const tail = mesh.getObjectByName('tail');
-      if (tail) tail.rotation.y = Math.sin(clockTime * 7 + fox.id) * 0.28;
+      mesh.position.set(fox.x, fox.y || 0.55, fox.z);
+      mesh.rotation.y = fox.facing || 0;
+
+      if (mesh.userData.animCtrl) {
+        // 已載入帶骨架動畫之 .glb：交給 AnimationMixer 切換 7 大動作
+        mesh.rotation.x = 0;
+        mesh.rotation.z = 0;
+        playFoxGlbAction(mesh.userData.animCtrl, action);
+      } else if (mesh.userData.procParts) {
+        // 高瘦手繪線條多關節程式狐狸：完整播放 7 大動作
+        mesh.rotation.x = 0;
+        mesh.rotation.z = 0;
+        animateProceduralFox(mesh.userData.procParts, action, fox.id, !!fox.isMoving);
+      } else {
+        // 靜態未綁骨 .glb 降級微動回饋
+        const isQuad = action === 'walk_quadruped';
+        const isRest = action === 'lie_down' || action === 'sleep';
+        const bounce = fox.isMoving ? Math.abs(Math.sin(clockTime * 11 + fox.id)) * 0.1 : 0;
+        const drop = isRest ? -0.14 : isQuad ? -0.05 : 0;
+        mesh.position.y = (fox.y || 0.55) + bounce + drop;
+        mesh.rotation.x = isQuad ? 0.55 : action === 'chop' ? Math.sin(clockTime * 9 + fox.id) * 0.25 : 0;
+        mesh.rotation.z = isRest ? 0.85 : action === 'cook' ? Math.sin(clockTime * 6 + fox.id) * 0.12 : 0;
+      }
 
       const carry = mesh.getObjectByName('carryBox');
       if (carry) carry.visible = fox.carrying > 0;
@@ -2000,7 +2465,7 @@ window.Scene3D = (function () {
       const sickBadge = mesh.getObjectByName('sickBadge');
       if (sickBadge) {
         sickBadge.visible = !!fox.isSick;
-        const badgeBaseY = mesh.userData.badgeBaseY || 0.78;
+        const badgeBaseY = mesh.userData.badgeBaseY || 0.92;
         if (fox.isSick) sickBadge.position.y = badgeBaseY + Math.sin(clockTime * 6 + fox.id) * 0.06;
       }
     }
@@ -2777,6 +3242,13 @@ window.Scene3D = (function () {
 
     for (let i = 0; i < swingSeats.length; i++) {
       swingSeats[i].rotation.x = Math.sin(clockTime * 2.2 + i) * 0.34;
+    }
+
+    // 推進已綁骨狐狸 .glb 的 AnimationMixer
+    for (const mesh of foxMeshes.values()) {
+      if (mesh.userData && mesh.userData.animCtrl && mesh.userData.animCtrl.mixer) {
+        mesh.userData.animCtrl.mixer.update(dt);
+      }
     }
 
     if (particleSystem) {
