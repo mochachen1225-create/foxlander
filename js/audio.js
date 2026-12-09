@@ -1,4 +1,4 @@
-// Foxylinders 輕量 Web Audio 音效與溫馨島嶼背景音樂引擎（零外部音檔相依，支援離線 PWA）
+// Fox Lander 輕量 Web Audio 音效與溫馨島嶼背景音樂引擎（零外部音檔相依，支援離線 PWA）
 (function () {
   let ctx = null;
   let masterGain = null;
@@ -158,15 +158,75 @@
     osc.stop(now + duration + 0.02);
   }
 
+  // 專門合成可愛有彈性的「bo!」放置泡泡音
+  function playBoSound() {
+    if (state.muted || state.master <= 0.001 || state.sfx <= 0.001) return;
+    if (!ensureContext()) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const now = ctx.currentTime;
+
+    // 主體彈性「bo!」滑音（低→高彈跳→微落）
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(460, now + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(300, now + 0.14);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.36, now + 0.014);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    osc.connect(g);
+    g.connect(sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    // 輕脆木質泛音點綴
+    const pop = ctx.createOscillator();
+    const pg = ctx.createGain();
+    pop.type = 'triangle';
+    pop.frequency.setValueAtTime(520, now + 0.015);
+    pop.frequency.exponentialRampToValueAtTime(760, now + 0.065);
+    pg.gain.setValueAtTime(0.0001, now + 0.015);
+    pg.gain.exponentialRampToValueAtTime(0.14, now + 0.028);
+    pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    pop.connect(pg);
+    pg.connect(sfxGain);
+    pop.start(now + 0.015);
+    pop.stop(now + 0.11);
+  }
+
   function playSfx(name) {
     if (state.muted || state.master <= 0.001 || state.sfx <= 0.001) return;
     switch (name) {
       case 'click':
         playTone(540, 0.06, 'triangle', 0.16, 0, 680);
         break;
+      case 'dropdown':
+        playTone(420, 0.055, 'sine', 0.14, 0, 560);
+        break;
+      case 'bo':
+      case 'place':
+        playBoSound();
+        break;
       case 'build':
-        playTone(190, 0.11, 'triangle', 0.26, 0, 130);
-        playTone(392, 0.12, 'sine', 0.18, 0.05, 523.25);
+        playBoSound();
+        playTone(392, 0.11, 'sine', 0.14, 0.06, 523.25);
+        break;
+      case 'rotate':
+        playTone(480, 0.055, 'triangle', 0.15, 0, 640);
+        break;
+      case 'fox':
+        // 可愛的狐狸雙音小叫聲
+        playTone(620, 0.07, 'sine', 0.18, 0, 860);
+        playTone(760, 0.09, 'sine', 0.16, 0.075, 980);
+        break;
+      case 'demolish':
+        playTone(210, 0.14, 'sawtooth', 0.14, 0, 95);
+        playTone(150, 0.16, 'triangle', 0.18, 0.05, 72);
+        break;
+      case 'error':
+        playTone(240, 0.11, 'triangle', 0.2, 0, 170);
+        playTone(180, 0.12, 'triangle', 0.18, 0.08, 130);
         break;
       case 'complete':
         playTone(523.25, 0.18, 'triangle', 0.22, 0);

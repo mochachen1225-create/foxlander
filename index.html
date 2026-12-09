@@ -10,15 +10,15 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Foxylinders" />
-  <title>Foxylinders｜狐狸孤島求生</title>
-  <link rel="manifest" href="manifest.json?v=1.9.0" />
-  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=1.9.0" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1.9.0" />
-  <link rel="stylesheet" href="style.css?v=1.9.0" />
+  <meta name="apple-mobile-web-app-title" content="Fox Lander" />
+  <title>Fox Lander｜狐狸孤島求生</title>
+  <link rel="manifest" href="manifest.json?v=2.0.0" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=2.0.0" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2.0.0" />
+  <link rel="stylesheet" href="style.css?v=2.0.0" />
   <script>
     (function () {
-      var APP_VER = '1.9.0';
+      var APP_VER = '2.0.0';
       try {
         var prev = localStorage.getItem('foxylinders_app_version');
         if (prev !== APP_VER) {
@@ -51,8 +51,8 @@
   <!-- 開局主選單 -->
   <div id="start-screen" class="overlay-screen">
     <div class="start-card">
-      <div class="brand-badge">🦊 3D 四季孤島求生模擬 · v1.9.0</div>
-      <h1 class="game-title">Foxylinders</h1>
+      <div class="brand-badge">🦊 3D 四季孤島求生模擬 · v2.0.0</div>
+      <h1 class="game-title">Fox Lander</h1>
       <p class="game-subtitle">從零建築荒島起步！設採集範圍、架橋過河、蓋屋建醫院，撐過春夏秋冬！</p>
 
       <!-- 模式切換 -->
@@ -128,8 +128,8 @@
             <div class="level-desc">P1（橘狐隊）與 P2（藍狐隊）同島合作，分工採集、蓋房、架橋與建醫院！</div>
           </button>
           <button type="button" class="level-card" data-sub="versus">
-            <div class="level-top"><strong>⚔️ 雙人領地競賽</strong><span class="tag-hard">30 天計分</span></div>
-            <div class="level-desc">P1 與 P2 各自管理獨立物資與小隊，30 天後比拚人口、建築與幸福總分！</div>
+            <div class="level-top"><strong>⚔️ 雙人領地競賽</strong><span class="tag-hard">雙島 30 天計分</span></div>
+            <div class="level-desc">P1 與 P2 各自獨佔一座獨立孤島、隔海對決！30 天後比拚人口、建築與幸福總分！</div>
           </button>
         </div>
 
@@ -146,7 +146,7 @@
           <div id="online-lobby-status" class="online-status-text">支援跨裝置網路 P2P 聯機（零伺服器），也能在同一台電腦開兩個分頁直接雙人連線！</div>
         </div>
 
-        <p class="hint-text" id="tp-local-hint">操作提示：點擊頂部 P1/P2 或按 <strong>Tab</strong> 鍵切換操作玩家；WASD 與方向鍵皆可移動視角。</p>
+        <p class="hint-text" id="tp-local-hint">同機雙人採<strong>左右分割畫面＋下拉式簡潔選單</strong>！左半 P1：<strong>WASD</strong> 移動／<strong>Q E</strong> 旋轉／<strong>Z X</strong> 縮放／<strong>R</strong> 轉向／<strong>F</strong> 放置；右半 P2：<strong>IJKL 或方向鍵</strong> 移動／<strong>U O</strong> 旋轉／<strong>N M</strong> 縮放／<strong>P</strong> 轉向／<strong>Enter</strong> 放置。</p>
       </div>
 
       <div class="start-actions">
@@ -243,6 +243,72 @@
       </div>
     </div>
 
+    <!-- 鏡頭跟隨狐狸狀態浮動膠囊 -->
+    <div id="follow-pill" class="follow-pill hidden">
+      <span id="follow-pill-text">📍 鏡頭跟隨中</span>
+      <button id="btn-stop-follow" class="follow-stop-btn" type="button" title="停止跟隨（移動鏡頭也會自動解除）">✕ 停止跟隨</button>
+    </div>
+
+    <!-- 同機雙人分割畫面精簡下拉式介面（僅同機雙人模式顯示） -->
+    <div id="split-hud" class="split-hud hidden">
+      <div class="split-divider" aria-hidden="true"></div>
+      <div id="split-reticle-p1" class="split-reticle p1 hidden" aria-hidden="true">＋</div>
+      <div id="split-reticle-p2" class="split-reticle p2 hidden" aria-hidden="true">＋</div>
+
+      <!-- P1（左半畫面）精簡下拉選單列 -->
+      <div class="split-bar split-bar-p1" id="split-bar-p1">
+        <span class="split-team-tag p1">🦊 P1 <strong id="split-p1-score"></strong></span>
+        <span class="split-res-mini" id="split-p1-res">🍎0 🪵0 🦊4</span>
+        <select id="split-build-p1" class="split-select" title="P1 選擇建造設施（R 旋轉／點地或按 F 放置）">
+          <option value="">🔨 建造 ▾</option>
+        </select>
+        <select id="split-action-p1" class="split-select split-select-sm" title="P1 功能與視角選單">
+          <option value="">📋 操作 ▾</option>
+          <option value="foxes">🦊 狐狸名冊</option>
+          <option value="home">🎯 回到 P1 營地</option>
+          <option value="rotate">🔄 旋轉建築 (R)</option>
+          <option value="place_center">🏗️ 在中心放置 (F)</option>
+          <option value="cancel">❌ 取消建造</option>
+        </select>
+      </div>
+
+      <!-- 中央共用系統下拉選單 -->
+      <div class="split-sys-wrap">
+        <span class="split-day-badge" id="split-day-badge">🌸 第 1 天</span>
+        <select id="split-sys-select" class="split-select split-select-sys" title="系統、倍速與設定">
+          <option value="">⚙️ 系統 ▾</option>
+          <option value="speed:0">⏸ 暫停</option>
+          <option value="speed:1">▶ 1 倍速</option>
+          <option value="speed:2">⏩ 2 倍速</option>
+          <option value="speed:4">⏩ 4 倍速</option>
+          <option value="speed:8">⚡ 8 倍速</option>
+          <option value="speed:16">⚡ 16 倍速</option>
+          <option value="ach">🏆 成就列表</option>
+          <option value="settings">⚙️ 遊戲設定</option>
+          <option value="keys">⌨️ 雙人鍵盤說明</option>
+          <option value="save">💾 存檔</option>
+          <option value="menu">☰ 回主選單</option>
+        </select>
+      </div>
+
+      <!-- P2（右半畫面）精簡下拉選單列 -->
+      <div class="split-bar split-bar-p2" id="split-bar-p2">
+        <span class="split-team-tag p2">🦊 P2 <strong id="split-p2-score"></strong></span>
+        <span class="split-res-mini" id="split-p2-res">🍎0 🪵0 🦊4</span>
+        <select id="split-build-p2" class="split-select" title="P2 選擇建造設施（P 旋轉／點地或按 Enter 放置）">
+          <option value="">🔨 建造 ▾</option>
+        </select>
+        <select id="split-action-p2" class="split-select split-select-sm" title="P2 功能與視角選單">
+          <option value="">📋 操作 ▾</option>
+          <option value="foxes">🦊 狐狸名冊</option>
+          <option value="home">🎯 回到 P2 營地</option>
+          <option value="rotate">🔄 旋轉建築 (P)</option>
+          <option value="place_center">🏗️ 在中心放置 (Enter)</option>
+          <option value="cancel">❌ 取消建造</option>
+        </select>
+      </div>
+    </div>
+
     <!-- 左上角事件紀錄 -->
     <aside class="event-log" id="event-log"></aside>
 
@@ -306,7 +372,7 @@
   <div id="ach-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-wide">
       <div class="panel-header">
-        <h3>🏆 孤島成就（銅・鐵・金）</h3>
+        <h3>🏆 孤島成就（銅・鐵・金・奇葩）</h3>
         <button class="close-x" data-close-modal="ach-modal" type="button">✕</button>
       </div>
       <div id="ach-summary" class="ach-summary"></div>
@@ -315,6 +381,7 @@
         <button type="button" class="ach-filter-btn" data-tier="bronze">🥉 銅牌</button>
         <button type="button" class="ach-filter-btn" data-tier="iron">⛓️ 鐵牌</button>
         <button type="button" class="ach-filter-btn" data-tier="gold">🥇 金牌</button>
+        <button type="button" class="ach-filter-btn" data-tier="fun">🤪 奇葩</button>
       </div>
       <div id="ach-list-body" class="ach-list"></div>
     </div>
@@ -395,13 +462,13 @@
 
         <section class="settings-section">
           <h4>ℹ️ 本局資訊與操作說明</h4>
-          <div id="settings-game-info" class="settings-info-box">版本：v1.9.0</div>
+          <div id="settings-game-info" class="settings-info-box">Fox Lander · 版本：v2.0.0</div>
           <div class="settings-hotkeys">
             <span><strong>Space</strong> 暫停／繼續</span>
             <span><strong>1～5</strong> 切換倍速</span>
-            <span><strong>WASD／方向鍵</strong> 移動鏡頭</span>
-            <span><strong>Q / E</strong> 旋轉鏡頭</span>
-            <span><strong>R</strong> 旋轉建築</span>
+            <span><strong>單人 WASD／方向鍵</strong> 移動鏡頭</span>
+            <span><strong>雙人 P1（左）</strong> WASD 移／Q E 轉／Z X 縮／R 轉向／F 放</span>
+            <span><strong>雙人 P2（右）</strong> IJKL 或方向鍵移／U O 轉／N M 縮／P 轉向／Enter 放</span>
             <span><strong>Esc</strong> 取消／關閉視窗</span>
           </div>
           <div class="setting-inline-actions" style="margin-top:10px;">
@@ -417,12 +484,12 @@
   <div id="toast-container"></div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="js/config.js?v=1.9.0"></script>
-  <script src="js/audio.js?v=1.9.0"></script>
-  <script src="js/island.js?v=1.9.0"></script>
-  <script src="js/scene3d.js?v=1.9.0"></script>
-  <script src="js/sim.js?v=1.9.0"></script>
-  <script src="js/net.js?v=1.9.0"></script>
-  <script src="js/main.js?v=1.9.0"></script>
+  <script src="js/config.js?v=2.0.0"></script>
+  <script src="js/audio.js?v=2.0.0"></script>
+  <script src="js/island.js?v=2.0.0"></script>
+  <script src="js/scene3d.js?v=2.0.0"></script>
+  <script src="js/sim.js?v=2.0.0"></script>
+  <script src="js/net.js?v=2.0.0"></script>
+  <script src="js/main.js?v=2.0.0"></script>
 </body>
 </html>

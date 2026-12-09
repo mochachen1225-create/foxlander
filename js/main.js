@@ -1,4 +1,4 @@
-// Foxylinders UI 互動與主迴圈 (v1.5.0)
+// Fox Lander UI 互動與主迴圈 (v2.0.0)
 (function () {
   let selectedMode = 'endless';
   let selectedDiff = 'normal';
@@ -12,6 +12,8 @@
   let activeBuildType = null;
   let activeAreaSize = 1;
   let activeRotation = 0; // 0:0°, 1:90°, 2:180°, 3:270°
+  const splitBuildType = { 1: null, 2: null };
+  const splitRotation = { 1: 0, 2: 0 };
   let lastHoverTile = null;
   let pendingTouchTile = null;
   let batchDrawEnabled = false;
@@ -21,6 +23,10 @@
 
   const keysHeld = new Set();
   const $ = (id) => document.getElementById(id);
+
+  function isLocalSplitScreen() {
+    return !!(window.FoxSim && window.FoxSim.isTwoPlayer && window.FoxSim.isTwoPlayer() && !(window.FoxNet && window.FoxNet.isOnline()));
+  }
 
   function formatCostShort(cost) {
     const emoji = { wood: '🪵', stone: '🪨', iron: '⛓️', copper: '🟠', clay: '🧱', food: '🍎', flour: '🌾' };
@@ -67,7 +73,8 @@
       onEntityClick: handleEntityClick,
       onDragBuildChange: handleDragBuildChange,
       onDragBuildCommit: handleDragBuildCommit,
-      onDragBuildCancel: handleDragBuildCancel
+      onDragBuildCancel: handleDragBuildCancel,
+      onFollowChange: updateFollowPillUI
     });
 
     const previewIsland = window.IslandGenerator.generate('medium', 202612);
@@ -152,18 +159,45 @@
   function processCameraKeys(dt) {
     if (!window.FoxSim.getState()) return;
     const panSpeed = 12 * dt;
+
+    if (isLocalSplitScreen()) {
+      // 同機雙人分割畫面：鍵盤切半（左半 P1：WASD + QE + ZX；右半 P2：IJKL/方向鍵 + UO + NM）
+      let p1Fwd = 0, p1Right = 0;
+      if (keysHeld.has('KeyW')) p1Fwd += panSpeed;
+      if (keysHeld.has('KeyS')) p1Fwd -= panSpeed;
+      if (keysHeld.has('KeyD')) p1Right += panSpeed;
+      if (keysHeld.has('KeyA')) p1Right -= panSpeed;
+      if (p1Fwd !== 0 || p1Right !== 0) window.Scene3D.panCamera(p1Fwd, p1Right, 0);
+      if (keysHeld.has('KeyQ')) window.Scene3D.rotateCamera(-1.4 * dt, 0);
+      if (keysHeld.has('KeyE')) window.Scene3D.rotateCamera(1.4 * dt, 0);
+      if (keysHeld.has('KeyZ')) window.Scene3D.zoomCamera(-14 * dt, 0);
+      if (keysHeld.has('KeyX')) window.Scene3D.zoomCamera(14 * dt, 0);
+
+      let p2Fwd = 0, p2Right = 0;
+      if (keysHeld.has('KeyI') || keysHeld.has('ArrowUp')) p2Fwd += panSpeed;
+      if (keysHeld.has('KeyK') || keysHeld.has('ArrowDown')) p2Fwd -= panSpeed;
+      if (keysHeld.has('KeyL') || keysHeld.has('ArrowRight')) p2Right += panSpeed;
+      if (keysHeld.has('KeyJ') || keysHeld.has('ArrowLeft')) p2Right -= panSpeed;
+      if (p2Fwd !== 0 || p2Right !== 0) window.Scene3D.panCamera(p2Fwd, p2Right, 1);
+      if (keysHeld.has('KeyU')) window.Scene3D.rotateCamera(-1.4 * dt, 1);
+      if (keysHeld.has('KeyO')) window.Scene3D.rotateCamera(1.4 * dt, 1);
+      if (keysHeld.has('KeyN') || keysHeld.has('Equal') || keysHeld.has('NumpadAdd')) window.Scene3D.zoomCamera(-14 * dt, 1);
+      if (keysHeld.has('KeyM') || keysHeld.has('Minus') || keysHeld.has('NumpadSubtract')) window.Scene3D.zoomCamera(14 * dt, 1);
+      return;
+    }
+
     let fwd = 0;
     let right = 0;
     if (keysHeld.has('KeyW') || keysHeld.has('ArrowUp')) fwd += panSpeed;
     if (keysHeld.has('KeyS') || keysHeld.has('ArrowDown')) fwd -= panSpeed;
     if (keysHeld.has('KeyD') || keysHeld.has('ArrowRight')) right += panSpeed;
     if (keysHeld.has('KeyA') || keysHeld.has('ArrowLeft')) right -= panSpeed;
-    if (fwd !== 0 || right !== 0) window.Scene3D.panCamera(fwd, right);
+    if (fwd !== 0 || right !== 0) window.Scene3D.panCamera(fwd, right, 0);
 
-    if (keysHeld.has('KeyQ')) window.Scene3D.rotateCamera(-1.4 * dt);
-    if (keysHeld.has('KeyE')) window.Scene3D.rotateCamera(1.4 * dt);
-    if (keysHeld.has('Equal') || keysHeld.has('NumpadAdd')) window.Scene3D.zoomCamera(-14 * dt);
-    if (keysHeld.has('Minus') || keysHeld.has('NumpadSubtract')) window.Scene3D.zoomCamera(14 * dt);
+    if (keysHeld.has('KeyQ')) window.Scene3D.rotateCamera(-1.4 * dt, 0);
+    if (keysHeld.has('KeyE')) window.Scene3D.rotateCamera(1.4 * dt, 0);
+    if (keysHeld.has('Equal') || keysHeld.has('NumpadAdd')) window.Scene3D.zoomCamera(-14 * dt, 0);
+    if (keysHeld.has('Minus') || keysHeld.has('NumpadSubtract')) window.Scene3D.zoomCamera(14 * dt, 0);
   }
 
   function loop(now) {
@@ -175,6 +209,13 @@
       const stLoop = window.FoxSim.getState();
       if (stLoop) {
         processCameraKeys(dt);
+        // 統計鏡頭跟隨狐狸秒數（奇葩成就：狐狸跟蹤狂）
+        if (window.Scene3D && window.Scene3D.getFollowFox) {
+          const following = window.Scene3D.getFollowFox(0) != null || (isLocalSplitScreen() && window.Scene3D.getFollowFox(1) != null);
+          if (following && window.FoxSim.recordQuirkyStat) {
+            window.FoxSim.recordQuirkyStat('followSeconds', dt);
+          }
+        }
         // 線上訪客端由房主權威模擬並同步快照；本機或房主端正常 tick
         if (!(window.FoxNet && window.FoxNet.isGuest())) {
           window.FoxSim.tick(dt);
@@ -191,7 +232,7 @@
 
       window.Scene3D.render(dt);
     } catch (err) {
-      console.error('[Foxylinders loop error]', err);
+      console.error('[Fox Lander loop error]', err);
     }
   }
 
@@ -365,17 +406,98 @@
 
   function returnToStartMenu() {
     closeAllOverlays();
+    splitBuildType[1] = null;
+    splitBuildType[2] = null;
+    document.body.classList.remove('split-screen-mode');
+    if ($('split-hud')) $('split-hud').classList.add('hidden');
+    if (window.Scene3D && window.Scene3D.clearFollowFox) {
+      window.Scene3D.clearFollowFox(0);
+      window.Scene3D.clearFollowFox(1);
+    }
+    if (window.Scene3D && window.Scene3D.setSplitScreen) {
+      window.Scene3D.setSplitScreen(false);
+    }
+    updateFollowPillUI();
     $('game-hud').classList.add('hidden');
     $('start-screen').classList.remove('hidden');
+  }
+
+  function populateSplitBuildDropdowns() {
+    const opts = ['<option value="">🔨 建造 ▾</option>'];
+    for (const def of Object.values(window.GAME_CONFIG.BUILDINGS)) {
+      const costStr = formatCostShort(def.cost);
+      opts.push(`<option value="${def.id}">${def.icon} ${def.name}（${costStr}）</option>`);
+    }
+    const html = opts.join('');
+    if ($('split-build-p1')) $('split-build-p1').innerHTML = html;
+    if ($('split-build-p2')) $('split-build-p2').innerHTML = html;
+  }
+
+  function updateSplitReticles() {
+    const r1 = $('split-reticle-p1');
+    const r2 = $('split-reticle-p2');
+    if (r1) r1.classList.toggle('hidden', !(isLocalSplitScreen() && splitBuildType[1]));
+    if (r2) r2.classList.toggle('hidden', !(isLocalSplitScreen() && splitBuildType[2]));
+  }
+
+  function setSplitBuildForPlayer(playerNum, type) {
+    const p = playerNum === 2 ? 2 : 1;
+    splitBuildType[p] = type || null;
+    splitRotation[p] = 0;
+    const sel = $(p === 1 ? 'split-build-p1' : 'split-build-p2');
+    if (sel) sel.value = splitBuildType[p] || '';
+    updateSplitReticles();
+    if (splitBuildType[p]) {
+      const def = window.GAME_CONFIG.BUILDINGS[splitBuildType[p]];
+      window.FoxSim.setActivePlayer(p);
+      activeBuildType = splitBuildType[p];
+      activeRotation = splitRotation[p];
+      activeAreaSize = 1;
+      window.Scene3D.setPlacementGhost(activeBuildType, 1, activeRotation);
+      showToast(`🦊 P${p} 準備建造「${def.icon} ${def.name}」（點擊己方畫面或按 ${p === 1 ? 'F' : 'Enter'} 放置）`);
+    } else if (!splitBuildType[1] && !splitBuildType[2]) {
+      cancelBuildMode();
+    }
+  }
+
+  function placeSplitAtCenter(playerNum) {
+    const p = playerNum === 2 ? 2 : 1;
+    const bType = splitBuildType[p];
+    if (!bType) {
+      showToast(`🦊 P${p} 請先從上方「🔨 建造」下拉選單選擇設施！`);
+      if (window.FoxAudio) window.FoxAudio.playSfx('error');
+      return;
+    }
+    const tile = window.Scene3D.getCameraTargetTile ? window.Scene3D.getCameraTargetTile(p - 1) : null;
+    if (!tile) {
+      showToast(`⚠️ P${p} 鏡頭中心目前在海面上，請先移動鏡頭到陸地空地！`);
+      if (window.FoxAudio) window.FoxAudio.playSfx('error');
+      return;
+    }
+    placeBuildingForPlayer(p, bType, tile, 1, splitRotation[p] || 0);
   }
 
   function enterGameUI() {
     closeAllOverlays();
     $('start-screen').classList.add('hidden');
     $('game-hud').classList.remove('hidden');
+    const split = isLocalSplitScreen();
+    document.body.classList.toggle('split-screen-mode', split);
+    if ($('split-hud')) $('split-hud').classList.toggle('hidden', !split);
+    if (window.Scene3D && window.Scene3D.setSplitScreen) {
+      window.Scene3D.setSplitScreen(split);
+      window.Scene3D.resetCamera();
+    }
+    if (split) {
+      splitBuildType[1] = null;
+      splitBuildType[2] = null;
+      populateSplitBuildDropdowns();
+      updateSplitReticles();
+    }
     const curSp = window.FoxSim.getState() ? window.FoxSim.getState().speed : 1;
     syncSpeedButtons(curSp);
     updateHud();
+    updateFollowPillUI();
     requestAnimationFrame(updateHudLayout);
   }
 
@@ -482,9 +604,22 @@
     }
   }
 
-  function rotateActiveBuild() {
+  function rotateActiveBuild(playerNum) {
+    if (isLocalSplitScreen() && playerNum) {
+      const p = playerNum === 2 ? 2 : 1;
+      if (!splitBuildType[p]) return;
+      splitRotation[p] = ((splitRotation[p] || 0) + 1) % 4;
+      activeRotation = splitRotation[p];
+      if (window.FoxAudio) window.FoxAudio.playSfx('rotate');
+      if (window.FoxSim.recordQuirkyStat) window.FoxSim.recordQuirkyStat('rotate', 1);
+      window.Scene3D.setPlacementGhost(splitBuildType[p], 1, splitRotation[p]);
+      showToast(`🦊 P${p} 建築旋轉：${splitRotation[p] * 90}°`);
+      return;
+    }
     if (!activeBuildType) return;
     activeRotation = (activeRotation + 1) % 4;
+    if (window.FoxAudio) window.FoxAudio.playSfx('rotate');
+    if (window.FoxSim.recordQuirkyStat) window.FoxSim.recordQuirkyStat('rotate', 1);
     updateRotateBtnUI();
     if (lastHoverTile) {
       const valid = window.FoxSim.canPlaceBuilding(activeBuildType, lastHoverTile, activeAreaSize, activeRotation);
@@ -634,10 +769,13 @@
       () => window.FoxSim.placeBuildingBatch(activeBuildType, coords, { areaSize: activeAreaSize, rotation: activeRotation, owner })
     );
     if (res) {
+      if (window.FoxAudio) window.FoxAudio.playSfx('bo');
       showToast(`📐 批次建造「${def.icon} ${def.name}」× ${coords.length} 座！`);
       if (window.Scene3D.refreshBuildGridColors) {
         window.Scene3D.refreshBuildGridColors(activeBuildType);
       }
+    } else if (window.FoxAudio) {
+      window.FoxAudio.playSfx('error');
     }
   }
 
@@ -645,7 +783,7 @@
     // 取消框選時維持目前建造模式與面向
   }
 
-  function handleTileHover(tile) {
+  function handleTileHover(tile, slot) {
     lastHoverTile = tile || null;
     if (rezoneBuildingId && tile) {
       const st = window.FoxSim.getState();
@@ -656,38 +794,73 @@
       }
       return;
     }
+    if (isLocalSplitScreen()) {
+      const p = slot === 1 ? 2 : 1;
+      const bType = splitBuildType[p];
+      if (!bType) return;
+      const rot = splitRotation[p] || 0;
+      const valid = window.FoxSim.canPlaceBuilding(bType, tile, 1, rot, p);
+      window.Scene3D.updatePlacementGhost(tile, valid, rot);
+      return;
+    }
     if (!activeBuildType) return;
     const valid = window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize, activeRotation);
     window.Scene3D.updatePlacementGhost(tile, valid, activeRotation);
   }
 
-  function commitPlaceBuildingOnTile(tile) {
-    if (!activeBuildType || !tile) return;
-    const cost = window.FoxSim.getScaledCost(activeBuildType, activeAreaSize);
-    if (!window.FoxSim.canAfford(cost)) {
-      showToast('物資不足，無法建造目前圈選的範圍！');
-      return;
+  function placeBuildingForPlayer(owner, type, tile, areaSize, rotation) {
+    const cost = window.FoxSim.getScaledCost(type, areaSize);
+    if (!window.FoxSim.canAfford(cost, owner)) {
+      if (window.FoxAudio) window.FoxAudio.playSfx('error');
+      showToast(`🦊 P${owner} 物資不足，無法建造！`);
+      return null;
     }
-    if (!window.FoxSim.canPlaceBuilding(activeBuildType, tile, activeAreaSize, activeRotation)) {
-      const def = window.GAME_CONFIG.BUILDINGS[activeBuildType];
-      showToast(
-        def.placeOn === 'river'
-          ? '木橋必須架設在河道格子上！'
-          : '這裡不能建造（請選足夠大的平坦空地，避開懸崖與河流；可按旋轉調整方向）'
-      );
-      return;
+    if (!window.FoxSim.canPlaceBuilding(type, tile, areaSize, rotation, owner)) {
+      if (window.FoxAudio) window.FoxAudio.playSfx('error');
+      const def = window.GAME_CONFIG.BUILDINGS[type];
+      if (window.FoxSim.isTwoPlayerVersus() && tile.islandId && tile.islandId !== owner) {
+        showToast(`⚠️ 這是 P${tile.islandId} 的孤島！請在 P${owner} 自己的孤島建造。`);
+      } else {
+        showToast(
+          def.placeOn === 'river'
+            ? '木橋必須架設在河道格子上！'
+            : '這裡不能建造（請選足夠大的平坦空地，避開懸崖與河流；可按旋轉調整方向）'
+        );
+      }
+      return null;
     }
     const built = dispatchAction(
-      { kind: 'placeBuilding', type: activeBuildType, gx: tile.gx, gz: tile.gz, areaSize: activeAreaSize, rotation: activeRotation },
-      () => window.FoxSim.placeBuilding(activeBuildType, tile, { areaSize: activeAreaSize, rotation: activeRotation })
+      { kind: 'placeBuilding', type, gx: tile.gx, gz: tile.gz, areaSize, rotation },
+      () => window.FoxSim.placeBuilding(type, tile, { areaSize, rotation, owner })
     );
+    if (built) {
+      if (window.FoxAudio) window.FoxAudio.playSfx('bo');
+    }
+    return built;
+  }
+
+  function commitPlaceBuildingOnTile(tile, slot) {
+    if (isLocalSplitScreen()) {
+      const p = slot === 1 ? 2 : 1;
+      const bType = splitBuildType[p];
+      if (!bType || !tile) return;
+      const built = placeBuildingForPlayer(p, bType, tile, 1, splitRotation[p] || 0);
+      if (built) {
+        setSplitBuildForPlayer(p, null);
+      }
+      return;
+    }
+    if (!activeBuildType || !tile) return;
+    const st = window.FoxSim.getState();
+    const owner = (st && st.activePlayer) || 1;
+    const built = placeBuildingForPlayer(owner, activeBuildType, tile, activeAreaSize, activeRotation);
     if (built) {
       cancelBuildMode();
       if (built && built.id) openInspector({ kind: 'building', id: built.id });
     }
   }
 
-  function handleTileClick(tile, pointerType) {
+  function handleTileClick(tile, pointerType, slot) {
     if (rezoneBuildingId && tile) {
       const targetId = rezoneBuildingId;
       dispatchAction(
@@ -698,6 +871,12 @@
       $('build-banner').classList.add('hidden');
       showToast('🎯 已更新採集範圍位置！狐狸只會採集這塊範圍內的物品。');
       openInspector({ kind: 'building', id: targetId });
+      return;
+    }
+    if (isLocalSplitScreen()) {
+      const p = slot === 1 ? 2 : 1;
+      if (!splitBuildType[p]) return;
+      commitPlaceBuildingOnTile(tile, slot);
       return;
     }
     if (!activeBuildType) return;
@@ -720,17 +899,63 @@
       }
     }
 
-    commitPlaceBuildingOnTile(tile);
+    commitPlaceBuildingOnTile(tile, slot);
   }
 
-  function handleEntityClick(ud) {
-    if (activeBuildType || rezoneBuildingId) return false;
+  function updateFollowPillUI() {
+    const pill = $('follow-pill');
+    const txt = $('follow-pill-text');
+    if (!pill || !txt || !window.Scene3D || !window.Scene3D.getFollowFox) return;
+    const st = window.FoxSim.getState();
+    if (!st) {
+      pill.classList.add('hidden');
+      return;
+    }
+    const f0 = window.Scene3D.getFollowFox(0);
+    const f1 = isLocalSplitScreen() ? window.Scene3D.getFollowFox(1) : null;
+    const parts = [];
+    if (f0 != null) {
+      const fox = st.foxes.find((x) => x.id === f0);
+      if (fox) parts.push(`${isLocalSplitScreen() ? 'P1 ' : ''}🦊 ${fox.name}`);
+    }
+    if (f1 != null) {
+      const fox = st.foxes.find((x) => x.id === f1);
+      if (fox) parts.push(`P2 🦊 ${fox.name}`);
+    }
+    if (parts.length) {
+      txt.textContent = `📍 鏡頭跟隨中：${parts.join(' ｜ ')}`;
+      pill.classList.remove('hidden');
+    } else {
+      pill.classList.add('hidden');
+    }
+    if (inspectedEntity && inspectedEntity.kind === 'fox') {
+      const btn = $('btn-ins-toggle-follow');
+      if (btn) {
+        const isFol = f0 === inspectedEntity.id || f1 === inspectedEntity.id;
+        btn.classList.toggle('active', isFol);
+        btn.textContent = isFol ? '📍 停止鏡頭跟隨' : '📍 鏡頭跟隨這隻狐狸';
+      }
+    }
+  }
+
+  function handleEntityClick(ud, slot) {
+    const pSlot = slot === 1 && isLocalSplitScreen() ? 1 : 0;
+    if (isLocalSplitScreen()) {
+      if (splitBuildType[pSlot + 1] || rezoneBuildingId) return false;
+    } else if (activeBuildType || rezoneBuildingId) {
+      return false;
+    }
     if (ud.kind === 'building') {
+      if (window.FoxAudio) window.FoxAudio.playSfx('click');
       openInspector({ kind: 'building', id: ud.buildingId });
       return true;
     }
     if (ud.kind === 'fox') {
-      openInspector({ kind: 'fox', id: ud.foxId });
+      if (window.FoxAudio) window.FoxAudio.playSfx('fox');
+      if (window.Scene3D && window.Scene3D.setFollowFox) {
+        window.Scene3D.setFollowFox(ud.foxId, pSlot);
+      }
+      openInspector({ kind: 'fox', id: ud.foxId, slot: pSlot });
       return true;
     }
     return false;
@@ -1157,8 +1382,13 @@
       });
       const facBonus = window.FoxSim.getFacilityHappinessBonus(f.owner || 1).total;
       const baseHap = typeof f.baseHappiness === 'number' ? Math.round(f.baseHappiness) : Math.round(f.happiness);
+      const followSlot = isLocalSplitScreen() ? (inspectedEntity.slot === 1 ? 1 : (f.owner === 2 ? 1 : 0)) : 0;
+      const isFollowingNow = !!(window.Scene3D && window.Scene3D.getFollowFox && window.Scene3D.getFollowFox(followSlot) === f.id);
       $('inspector-title').textContent = `${pTag}🦊 ${f.name}（${f.gender === 'M' ? '♂ 公' : '♀ 母'}）`;
       $('inspector-body').innerHTML = `
+        <button id="btn-ins-toggle-follow" class="follow-btn-inline ${isFollowingNow ? 'active' : ''}" type="button">
+          ${isFollowingNow ? '📍 停止鏡頭跟隨' : '📍 鏡頭跟隨這隻狐狸'}
+        </button>
         <div style="margin-bottom:8px">${shelterTxt}${sickTxt}</div>
         <div class="info-row"><span>成長時期</span><strong>${stg.label}（${f.age} 天大）</strong></div>
         <div class="info-row"><span>居住安排</span><strong>${homeName}</strong></div>
@@ -1208,6 +1438,20 @@
             : ''
         }
       `;
+      const toggleFollowBtn = $('btn-ins-toggle-follow');
+      if (toggleFollowBtn) {
+        toggleFollowBtn.onclick = () => {
+          if (!window.Scene3D || !window.Scene3D.setFollowFox) return;
+          const cur = window.Scene3D.getFollowFox(followSlot);
+          if (cur === f.id) {
+            window.Scene3D.clearFollowFox(followSlot);
+          } else {
+            window.Scene3D.setFollowFox(f.id, followSlot);
+            if (window.FoxAudio) window.FoxAudio.playSfx('fox');
+          }
+          updateFollowPillUI();
+        };
+      }
       const foxJobSel = $('ins-fox-job-select');
       if (foxJobSel) {
         foxJobSel.onchange = (e) => {
@@ -1326,11 +1570,112 @@
       : st.foxes.length;
     $('hud-pop').textContent = teamPop;
     $('hud-happy').textContent = `${window.FoxSim.getAverageHappiness(window.FoxSim.isTwoPlayerVersus() ? st.activePlayer : null)}%`;
+
+    // 同機雙人分割畫面頂部精簡下拉列同步
+    if (isLocalSplitScreen()) {
+      const sDay = $('split-day-badge');
+      if (sDay) sDay.textContent = `${season.name} 第 ${st.day} 天${st.speed === 0 ? ' ⏸' : ` x${st.speed}`}`;
+      const isVs = window.FoxSim.isTwoPlayerVersus();
+      const p1ScoreEl = $('split-p1-score');
+      const p2ScoreEl = $('split-p2-score');
+      if (p1ScoreEl) p1ScoreEl.textContent = isVs ? `${window.FoxSim.getPlayerScore(1)}分` : '';
+      if (p2ScoreEl) p2ScoreEl.textContent = isVs ? `${window.FoxSim.getPlayerScore(2)}分` : '';
+      const r1 = window.FoxSim.getDisplayResources(1);
+      const r2 = window.FoxSim.getDisplayResources(2);
+      const pop1 = st.foxes.filter((f) => f.owner === 1).length;
+      const pop2 = st.foxes.filter((f) => f.owner === 2).length;
+      const hap1 = window.FoxSim.getAverageHappiness(isVs ? 1 : null);
+      const hap2 = window.FoxSim.getAverageHappiness(isVs ? 2 : null);
+      const res1El = $('split-p1-res');
+      const res2El = $('split-p2-res');
+      if (res1El) res1El.textContent = `🍎${r1.food} 🪵${r1.wood} 🪨${r1.stone} 🦊${pop1} 😊${hap1}%`;
+      if (res2El) res2El.textContent = `🍎${r2.food} 🪵${r2.wood} 🪨${r2.stone} 🦊${pop2} 😊${hap2}%`;
+    }
   }
 
   function bindHudControls() {
     $('btn-cancel-build').addEventListener('click', cancelBuildMode);
     $('btn-close-inspector').addEventListener('click', closeInspector);
+
+    const stopFollowBtn = $('btn-stop-follow');
+    if (stopFollowBtn) {
+      stopFollowBtn.addEventListener('click', () => {
+        if (window.Scene3D && window.Scene3D.clearFollowFox) {
+          window.Scene3D.clearFollowFox(0);
+          window.Scene3D.clearFollowFox(1);
+        }
+        updateFollowPillUI();
+        if (window.FoxAudio) window.FoxAudio.playSfx('click');
+      });
+    }
+
+    // 同機雙人分割畫面下拉選單綁定（P1 建造/操作、P2 建造/操作、中央系統選單）
+    const bindSplitPlayer = (pNum) => {
+      const bSel = $(pNum === 1 ? 'split-build-p1' : 'split-build-p2');
+      const aSel = $(pNum === 1 ? 'split-action-p1' : 'split-action-p2');
+      if (bSel) {
+        bSel.addEventListener('change', () => {
+          if (window.FoxAudio) window.FoxAudio.playSfx('dropdown');
+          setSplitBuildForPlayer(pNum, bSel.value || null);
+          bSel.blur();
+        });
+      }
+      if (aSel) {
+        aSel.addEventListener('change', () => {
+          const val = aSel.value;
+          aSel.value = '';
+          aSel.blur();
+          if (!val) return;
+          if (window.FoxAudio) window.FoxAudio.playSfx('dropdown');
+          if (val === 'foxes') {
+            openFoxModal();
+          } else if (val === 'home') {
+            window.Scene3D.resetCamera(pNum - 1);
+          } else if (val === 'rotate') {
+            rotateActiveBuild(pNum);
+          } else if (val === 'place_center') {
+            placeSplitAtCenter(pNum);
+          } else if (val === 'cancel') {
+            setSplitBuildForPlayer(pNum, null);
+          }
+        });
+      }
+    };
+    bindSplitPlayer(1);
+    bindSplitPlayer(2);
+
+    const splitSysSel = $('split-sys-select');
+    if (splitSysSel) {
+      splitSysSel.addEventListener('change', () => {
+        const val = splitSysSel.value;
+        splitSysSel.value = '';
+        splitSysSel.blur();
+        if (!val) return;
+        if (window.FoxAudio) window.FoxAudio.playSfx('dropdown');
+        if (val.startsWith('speed:')) {
+          const sp = Number(val.split(':')[1]);
+          if (sp > 0) lastNonZeroSpeed = sp;
+          syncSpeedButtons(sp);
+          window.FoxSim.setSpeed(sp);
+          updateHud();
+        } else if (val === 'ach') {
+          openAchModal();
+        } else if (val === 'settings') {
+          openSettingsModal();
+        } else if (val === 'keys') {
+          showToast('⌨️ 左半 P1：WASD 移／Q E 轉／Z X 縮／R 轉向／F 放｜右半 P2：IJKL 或方向鍵移／U O 轉／N M 縮／P 轉向／Enter 放');
+        } else if (val === 'save') {
+          window.FoxSim.saveGame();
+          if (window.FoxAudio) window.FoxAudio.playSfx('save');
+          $('btn-continue-save').classList.remove('hidden');
+        } else if (val === 'menu') {
+          window.FoxSim.saveGame();
+          $('btn-continue-save').classList.remove('hidden');
+          window.FoxSim.setSpeed(0);
+          returnToStartMenu();
+        }
+      });
+    }
 
     const confirmBuildBtn = $('btn-confirm-build');
     if (confirmBuildBtn) {
@@ -1586,6 +1931,28 @@
         dispatchAction({ kind: 'setSpeed', speed: nextSp }, () => window.FoxSim.setSpeed(nextSp));
         return;
       }
+      if (isLocalSplitScreen() && window.FoxSim.getState() && $('start-screen').classList.contains('hidden')) {
+        if (e.code === 'KeyR' && splitBuildType[1]) {
+          e.preventDefault();
+          rotateActiveBuild(1);
+          return;
+        }
+        if (e.code === 'KeyF' && splitBuildType[1]) {
+          e.preventDefault();
+          placeSplitAtCenter(1);
+          return;
+        }
+        if (e.code === 'KeyP' && splitBuildType[2]) {
+          e.preventDefault();
+          rotateActiveBuild(2);
+          return;
+        }
+        if (e.code === 'Enter' && splitBuildType[2]) {
+          e.preventDefault();
+          placeSplitAtCenter(2);
+          return;
+        }
+      }
       if ((e.key === 'r' || e.key === 'R') && activeBuildType) {
         e.preventDefault();
         rotateActiveBuild();
@@ -1650,10 +2017,11 @@
         const targetFox = st.foxes.find((x) => x.id === fid);
         if (!targetFox) return;
         $('fox-modal').classList.add('hidden');
+        const slot = isLocalSplitScreen() && targetFox.owner === 2 ? 1 : 0;
         if (window.Scene3D && window.Scene3D.focusOn) {
-          window.Scene3D.focusOn(targetFox.x, targetFox.z);
+          window.Scene3D.focusOn(targetFox.x, targetFox.z, slot);
         }
-        handleEntityClick({ entityType: 'fox', id: fid });
+        handleEntityClick({ kind: 'fox', foxId: fid }, slot);
       });
     });
     $('fox-modal').classList.remove('hidden');
@@ -1672,7 +2040,7 @@
     const totalDone = all.filter((a) => st.achievements.includes(a.id)).length;
     const sumEl = $('ach-summary');
     if (sumEl) {
-      sumEl.innerHTML = `總進度 <strong>${totalDone}/${all.length}</strong>｜<span class="tier-pill bronze">🥉 銅 ${countByTier('bronze')}</span> <span class="tier-pill iron">⛓️ 鐵 ${countByTier('iron')}</span> <span class="tier-pill gold">🥇 金 ${countByTier('gold')}</span>`;
+      sumEl.innerHTML = `總進度 <strong>${totalDone}/${all.length}</strong>｜<span class="tier-pill bronze">🥉 銅 ${countByTier('bronze')}</span> <span class="tier-pill iron">⛓️ 鐵 ${countByTier('iron')}</span> <span class="tier-pill gold">🥇 金 ${countByTier('gold')}</span> <span class="tier-pill fun">🤪 奇葩 ${countByTier('fun')}</span>`;
     }
 
     const filtered = activeAchTier === 'all' ? all : all.filter((a) => a.tier === activeAchTier);
@@ -1820,11 +2188,11 @@
       if (st && isl) {
         const season = window.GAME_CONFIG.SEASONS[st.seasonIdx];
         infoBox.innerHTML = `
-          <div>版本：<strong>v1.9.0</strong>｜地圖：<strong>${isl.shapeIcon || '🏝️'} ${isl.shapeName || '標準島'}</strong>（${isl.gridSize}×${isl.gridSize}）</div>
-          <div>進度：<strong>${season ? season.icon + ' ' + season.name : ''}・第 ${st.day} 天</strong>｜人口 <strong>${st.foxes.length}</strong> 隻｜建築 <strong>${st.buildings.length}</strong> 棟</div>
+          <div><strong>Fox Lander</strong> · 版本 <strong>v2.0.0</strong>｜地圖：<strong>${isl.shapeLabel || '🏝️ 經典圓島'}</strong>（${isl.gridSize}×${isl.gridSize}）</div>
+          <div>進度：<strong>${season ? season.name : ''}・第 ${st.day} 天</strong>｜人口 <strong>${st.foxes.length}</strong> 隻｜建築 <strong>${st.buildings.length}</strong> 棟</div>
         `;
       } else {
-        infoBox.innerHTML = '<div>版本：<strong>v1.9.0</strong></div>';
+        infoBox.innerHTML = '<div><strong>Fox Lander</strong> · 版本 <strong>v2.0.0</strong></div>';
       }
     }
     $('settings-modal').classList.remove('hidden');
@@ -1938,7 +2306,7 @@
     if (window.FoxAudio) {
       if (msg.indexOf('施工完成') !== -1) window.FoxAudio.playSfx('complete');
       else if (msg.indexOf('解鎖成就') !== -1) window.FoxAudio.playSfx('ach');
-      else if (msg.indexOf('開始建造') !== -1) window.FoxAudio.playSfx('build');
+      else if (msg.indexOf('開始拆除') !== -1) window.FoxAudio.playSfx('demolish');
       else if (tone === 'bad' || tone === 'warn') window.FoxAudio.playSfx('warn');
     }
     if (!userSettings.showLogs) return;

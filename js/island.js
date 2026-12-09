@@ -24,18 +24,22 @@ window.IslandGenerator = (function () {
     const rand = mulberry32(seed);
 
     const requestedShape = shapeInput || 'random';
-    const shapeKey =
-      requestedShape === 'random' || !CONCRETE_SHAPES.includes(requestedShape)
-        ? CONCRETE_SHAPES[Math.floor(rand() * CONCRETE_SHAPES.length)]
-        : requestedShape;
+    const isVersusTwin = requestedShape === 'versus_twin';
+    const shapeKey = isVersusTwin
+      ? 'versus_twin'
+      : requestedShape === 'random' || !CONCRETE_SHAPES.includes(requestedShape)
+      ? CONCRETE_SHAPES[Math.floor(rand() * CONCRETE_SHAPES.length)]
+      : requestedShape;
     const shapeMeta = (window.GAME_CONFIG.ISLAND_SHAPES && window.GAME_CONFIG.ISLAND_SHAPES[shapeKey]) || {
       id: shapeKey,
       label: '🏝️ 經典圓島'
     };
 
-    const gridSize = cfg.grid;
+    const gridSize = isVersusTwin ? Math.max(cfg.grid, 54) : cfg.grid;
     const half = gridSize / 2;
-    const baseRadius = cfg.radius;
+    const baseRadius = isVersusTwin ? Math.max(cfg.radius, 22.5) : cfg.radius;
+    const versusSep = baseRadius * 0.58; // 約 13.05 格，左右兩島中央留出寬闊海峽
+    const versusLobeR = baseRadius * 0.43; // 每座獨立島半徑約 9.7 格
 
     // 隨機旋轉與諧波參數（讓同種形狀每局角度、比例也各自不同）
     const p1 = rand() * Math.PI * 2;
@@ -70,17 +74,32 @@ window.IslandGenerator = (function () {
     const cosR = Math.cos(riverAngle);
     const sinR = Math.sin(riverAngle);
 
-    // 圓潤的懸崖高地（2~4 座小山丘，配合 3 倍面積）
+    // 圓潤的懸崖高地（2~4 座小山丘，配合 3 倍面積；雙島競賽則兩島各配 2 座公平高地）
     const cliffCenters = [];
-    const cliffCount = sizeKey === 'small' ? 2 : sizeKey === 'medium' ? 3 : 4;
-    for (let i = 0; i < cliffCount; i++) {
-      const ang = (i / cliffCount) * Math.PI * 2 + rand() * 0.9;
-      const dist = baseRadius * (0.36 + rand() * 0.24);
-      cliffCenters.push({
-        x: Math.cos(ang) * dist,
-        z: Math.sin(ang) * dist,
-        r: 2.8 + rand() * 1.6
-      });
+    if (isVersusTwin) {
+      for (const side of [-1, 1]) {
+        const cxBase = side * versusSep;
+        for (let i = 0; i < 2; i++) {
+          const ang = (i === 0 ? 0.85 : -2.2) + p3 * 0.25;
+          const dist = versusLobeR * 0.56;
+          cliffCenters.push({
+            x: cxBase + Math.cos(ang) * dist,
+            z: Math.sin(ang) * dist,
+            r: 2.35
+          });
+        }
+      }
+    } else {
+      const cliffCount = sizeKey === 'small' ? 2 : sizeKey === 'medium' ? 3 : 4;
+      for (let i = 0; i < cliffCount; i++) {
+        const ang = (i / cliffCount) * Math.PI * 2 + rand() * 0.9;
+        const dist = baseRadius * (0.36 + rand() * 0.24);
+        cliffCenters.push({
+          x: Math.cos(ang) * dist,
+          z: Math.sin(ang) * dist,
+          r: 2.8 + rand() * 1.6
+        });
+      }
     }
 
     // 依形狀計算海岸距離 edgeDist（>0 在島內，<0 在海中）
@@ -89,6 +108,24 @@ window.IslandGenerator = (function () {
       const lx = wx * cosRot - wz * sinRot;
       const lz = wx * sinRot + wz * cosRot;
       const angle = Math.atan2(lz, lx);
+
+      if (shapeKey === 'versus_twin') {
+        // 雙人領地競賽專用：左右兩座完全獨立的孤島，中間以深海海峽隔開（不可架橋互通）
+        if (Math.abs(wx) < 2.2) return -3.5;
+        const side = wx < 0 ? -1 : 1;
+        const localX = wx - side * versusSep;
+        const localZ = wz;
+        const localAng = Math.atan2(localZ, localX * side); // 對稱海岸線確保公平
+        const rLocal =
+          versusLobeR *
+          (1 +
+            0.09 * Math.sin(localAng * 2 + p1) +
+            0.06 * Math.cos(localAng * 3 + p2) +
+            0.03 * Math.sin(localAng * 5 + p3));
+        const islandDist = rLocal - Math.hypot(localX, localZ);
+        const straitWall = Math.abs(wx) - 2.6;
+        return Math.min(islandDist, straitWall);
+      }
 
       if (shapeKey === 'crescent') {
         // 月牙海灣：外大圓減去偏心內灣圓
@@ -185,9 +222,19 @@ window.IslandGenerator = (function () {
       }
 
       // 蜿蜒河川平滑下凹（貫穿全島，需要蓋橋才能過河！）
-      const rx = wx * cosR - wz * sinR;
-      const rz = wx * sinR + wz * cosR;
-      const riverDist = Math.abs(rz - riverOffset - Math.sin(rx * riverWaveFreq) * riverWaveAmp);
+      let riverDist = 999;
+      if (isVersusTwin) {
+        const side = wx < 0 ? -1 : 1;
+        const localX = wx - side * versusSep;
+        const localZ = wz;
+        const rx = localX * cosR - localZ * sinR;
+        const rz = localX * sinR + localZ * cosR;
+        riverDist = Math.abs(rz - 1.6 - Math.sin(rx * 0.22) * 1.2);
+      } else {
+        const rx = wx * cosR - wz * sinR;
+        const rz = wx * sinR + wz * cosR;
+        riverDist = Math.abs(rz - riverOffset - Math.sin(rx * riverWaveFreq) * riverWaveAmp);
+      }
       if (edgeDist > 0.15 && riverDist < 1.38) {
         const carve = 1 - smoothstep(0.38, 1.38, riverDist);
         height -= carve * 0.78;
@@ -197,7 +244,10 @@ window.IslandGenerator = (function () {
       }
 
       // 陡峭懸崖高地（不可直接通過，需要繞過！）
-      if (terrain === 'grass' && Math.hypot(wx, wz) > 2.8) {
+      const distFromOwnCenter = isVersusTwin
+        ? Math.hypot(wx - (wx < 0 ? -versusSep : versusSep), wz)
+        : Math.hypot(wx, wz);
+      if (terrain === 'grass' && distFromOwnCenter > 2.6) {
         for (const c of cliffCenters) {
           const cd = Math.hypot(wx - c.x, wz - c.z);
           if (cd < c.r) {
@@ -237,6 +287,7 @@ window.IslandGenerator = (function () {
           wz,
           terrain: sampled.terrain,
           height: sampled.height,
+          islandId: isVersusTwin ? (wx < 0 ? 1 : 2) : 0,
           buildable: sampled.terrain === 'grass' || sampled.terrain === 'sand',
           buildingId: null,
           resourceId: null
@@ -264,22 +315,41 @@ window.IslandGenerator = (function () {
       tile.nearWater = nearWater;
     }
 
-    const centerCandidates = tiles
-      .filter((t) => t.terrain === 'grass' && Math.hypot(t.wx, t.wz) < baseRadius * 0.65)
-      .sort((a, b) => Math.hypot(a.wx, a.wz) - Math.hypot(b.wx, b.wz));
+    let hubTile;
+    let houseTile;
+    let p2HubTile;
 
-    const hubTile = centerCandidates[0] || tiles.find((t) => t.terrain === 'grass') || tiles.find((t) => t.buildable);
-    const houseTile =
-      centerCandidates.find((t) => t !== hubTile && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= 1.8) ||
-      tiles.find((t) => t.buildable && t !== hubTile);
+    if (isVersusTwin) {
+      const p1Candidates = tiles
+        .filter((t) => t.islandId === 1 && t.terrain === 'grass' && t.buildable)
+        .sort((a, b) => Math.hypot(a.wx + versusSep, a.wz) - Math.hypot(b.wx + versusSep, b.wz));
+      const p2Candidates = tiles
+        .filter((t) => t.islandId === 2 && t.terrain === 'grass' && t.buildable)
+        .sort((a, b) => Math.hypot(a.wx - versusSep, a.wz) - Math.hypot(b.wx - versusSep, b.wz));
+      hubTile = p1Candidates[0] || tiles.find((t) => t.islandId === 1 && t.buildable) || tiles[0];
+      houseTile =
+        p1Candidates.find((t) => t !== hubTile && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= 1.8) ||
+        p1Candidates[1] ||
+        hubTile;
+      p2HubTile = p2Candidates[0] || tiles.find((t) => t.islandId === 2 && t.buildable) || houseTile;
+    } else {
+      const centerCandidates = tiles
+        .filter((t) => t.terrain === 'grass' && Math.hypot(t.wx, t.wz) < baseRadius * 0.65)
+        .sort((a, b) => Math.hypot(a.wx, a.wz) - Math.hypot(b.wx, b.wz));
 
-    // 雙人模式 P2 降落點（盡量選在距離 P1 較遠的草地）
-    const p2MinDist = Math.max(8.0, baseRadius * 0.6);
-    const p2HubTile =
-      tiles
-        .filter((t) => t.terrain === 'grass' && t.buildable && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= p2MinDist)
-        .sort((a, b) => Math.hypot(b.wx - hubTile.wx, b.wz - hubTile.wz) - Math.hypot(a.wx - hubTile.wx, a.wz - hubTile.wz))[0] ||
-      houseTile;
+      hubTile = centerCandidates[0] || tiles.find((t) => t.terrain === 'grass') || tiles.find((t) => t.buildable);
+      houseTile =
+        centerCandidates.find((t) => t !== hubTile && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= 1.8) ||
+        tiles.find((t) => t.buildable && t !== hubTile);
+
+      // 雙人合作模式 P2 降落點（盡量選在距離 P1 較遠的草地）
+      const p2MinDist = Math.max(8.0, baseRadius * 0.6);
+      p2HubTile =
+        tiles
+          .filter((t) => t.terrain === 'grass' && t.buildable && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= p2MinDist)
+          .sort((a, b) => Math.hypot(b.wx - hubTile.wx, b.wz - hubTile.wz) - Math.hypot(a.wx - hubTile.wx, a.wz - hubTile.wz))[0] ||
+        houseTile;
+    }
 
     const springPlants = window.GAME_CONFIG.SEASONAL_PLANTS.spring;
     const springBushes = springPlants.filter((p) => p.shape !== 'fruit_tree');

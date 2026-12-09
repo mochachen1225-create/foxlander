@@ -1,6 +1,9 @@
 // Outlanders 風格 3D 圓弧低多邊形孤島渲染器（Three.js）
 window.Scene3D = (function () {
-  let scene, camera, renderer, raycaster;
+  let scene, camera, camera2, renderer, raycaster;
+  let splitScreenEnabled = false;
+  let activeCamSlot = 0;
+  let wheelSlot = 0;
   let dirLight, hemiLight, ambientLight;
   let oceanMesh, terrainMesh, islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, supplyGroup, foxGroup, particleSystem;
   let ghostMesh = null;
@@ -294,6 +297,44 @@ window.Scene3D = (function () {
     movedDist: 0
   };
 
+  const camState2 = {
+    yaw: Math.PI * 0.25,
+    pitch: 0.72,
+    distance: 23,
+    target: new THREE.Vector3(0, 0.5, 0),
+    isDragging: false,
+    isPanning: false,
+    lastX: 0,
+    lastY: 0,
+    movedDist: 0
+  };
+
+  const followFoxIds = [null, null];
+  let onFollowChangeCb = null;
+
+  function getCamState(slot) {
+    return slot === 1 && splitScreenEnabled ? camState2 : camState;
+  }
+
+  function getCamera(slot) {
+    return slot === 1 && splitScreenEnabled && camera2 ? camera2 : camera;
+  }
+
+  function getSlotAtX(clientX) {
+    if (!splitScreenEnabled) return 0;
+    return clientX >= window.innerWidth * 0.5 ? 1 : 0;
+  }
+
+  function getMaxPan() {
+    return currentIsland ? Math.max(18, currentIsland.gridSize * 0.56) : 28;
+  }
+
+  function clampTarget(cs) {
+    const maxPan = getMaxPan();
+    cs.target.x = Math.max(-maxPan, Math.min(maxPan, cs.target.x));
+    cs.target.z = Math.max(-maxPan, Math.min(maxPan, cs.target.z));
+  }
+
   let currentSeasonIdx = 0;
   let clockTime = 0;
   let onTileClickCb = null;
@@ -311,13 +352,16 @@ window.Scene3D = (function () {
     onDragBuildChangeCb = callbacks.onDragBuildChange;
     onDragBuildCommitCb = callbacks.onDragBuildCommit;
     onDragBuildCancelCb = callbacks.onDragBuildCancel;
+    onFollowChangeCb = callbacks.onFollowChange || null;
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0xa8e0f5);
     scene.fog = new THREE.FogExp2(0xbde8f5, 0.0065);
 
     camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 280);
-    updateCameraTransform();
+    camera2 = new THREE.PerspectiveCamera(42, (window.innerWidth * 0.5) / window.innerHeight, 0.5, 280);
+    updateCameraTransform(0);
+    updateCameraTransform(1);
 
     renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -2290,54 +2334,122 @@ window.Scene3D = (function () {
     }
   }
 
-  function updateCameraTransform() {
-    const x = camState.target.x + camState.distance * Math.sin(camState.pitch) * Math.sin(camState.yaw);
-    const y = camState.target.y + camState.distance * Math.cos(camState.pitch);
-    const z = camState.target.z + camState.distance * Math.sin(camState.pitch) * Math.cos(camState.yaw);
-    camera.position.set(x, Math.max(2.5, y), z);
-    camera.lookAt(camState.target);
+  function updateCameraTransform(slot) {
+    const s = slot === 1 ? 1 : 0;
+    const cs = s === 1 ? camState2 : camState;
+    const cam = s === 1 ? camera2 : camera;
+    if (!cam) return;
+    const x = cs.target.x + cs.distance * Math.sin(cs.pitch) * Math.sin(cs.yaw);
+    const y = cs.target.y + cs.distance * Math.cos(cs.pitch);
+    const z = cs.target.z + cs.distance * Math.sin(cs.pitch) * Math.cos(cs.yaw);
+    cam.position.set(x, Math.max(2.5, y), z);
+    cam.lookAt(cs.target);
   }
 
-  function rotateCamera(deltaYaw) {
-    camState.yaw += deltaYaw;
-    updateCameraTransform();
+  function setFollowFox(foxId, slot) {
+    const s = slot === 1 && splitScreenEnabled ? 1 : 0;
+    const next = foxId == null ? null : foxId;
+    if (followFoxIds[s] === next) return;
+    followFoxIds[s] = next;
+    if (onFollowChangeCb) onFollowChangeCb(s, next);
   }
 
-  function zoomCamera(deltaDist) {
-    camState.distance = Math.max(8, Math.min(76, camState.distance + deltaDist));
-    updateCameraTransform();
+  function getFollowFox(slot) {
+    const s = slot === 1 && splitScreenEnabled ? 1 : 0;
+    return followFoxIds[s];
+  }
+
+  function clearFollowFox(slot) {
+    const s = slot === 1 && splitScreenEnabled ? 1 : 0;
+    if (followFoxIds[s] !== null) {
+      followFoxIds[s] = null;
+      if (onFollowChangeCb) onFollowChangeCb(s, null);
+    }
+  }
+
+  function setSplitScreen(enabled) {
+    splitScreenEnabled = !!enabled;
+    if (!splitScreenEnabled) {
+      clearFollowFox(1);
+    }
+    onResize();
+    updateCameraTransform(0);
+    updateCameraTransform(1);
+  }
+
+  function rotateCamera(deltaYaw, slot) {
+    const s = slot === 1 && splitScreenEnabled ? 1 : 0;
+    const cs = getCamState(s);
+    cs.yaw += deltaYaw;
+    updateCameraTransform(s);
+  }
+
+  function zoomCamera(deltaDist, slot) {
+    const s = slot === 1 && splitScreenEnabled ? 1 : 0;
+    const cs = getCamState(s);
+    cs.distance = Math.max(8, Math.min(76, cs.distance + deltaDist));
+    updateCameraTransform(s);
   }
 
   // 支援前後左右平移視角（搭配 WASD / 方向鍵 / 畫面方向按鈕）
-  function panCamera(forwardAmt, rightAmt) {
-    const right = new THREE.Vector3(Math.cos(camState.yaw), 0, -Math.sin(camState.yaw));
-    const forward = new THREE.Vector3(-Math.sin(camState.yaw), 0, -Math.cos(camState.yaw));
-    camState.target.addScaledVector(forward, forwardAmt);
-    camState.target.addScaledVector(right, rightAmt);
-    const maxPan = currentIsland ? Math.max(18, currentIsland.gridSize * 0.56) : 28;
-    camState.target.x = Math.max(-maxPan, Math.min(maxPan, camState.target.x));
-    camState.target.z = Math.max(-maxPan, Math.min(maxPan, camState.target.z));
-    updateCameraTransform();
+  function panCamera(forwardAmt, rightAmt, slot) {
+    const s = slot === 1 && splitScreenEnabled ? 1 : 0;
+    clearFollowFox(s);
+    const cs = getCamState(s);
+    const right = new THREE.Vector3(Math.cos(cs.yaw), 0, -Math.sin(cs.yaw));
+    const forward = new THREE.Vector3(-Math.sin(cs.yaw), 0, -Math.cos(cs.yaw));
+    cs.target.addScaledVector(forward, forwardAmt);
+    cs.target.addScaledVector(right, rightAmt);
+    clampTarget(cs);
+    updateCameraTransform(s);
   }
 
-  function resetCamera() {
-    camState.yaw = Math.PI * 0.25;
-    camState.pitch = 0.72;
-    camState.distance = currentIsland
-      ? currentIsland.sizeKey === 'large'
-        ? 42
-        : currentIsland.sizeKey === 'small'
-        ? 30
-        : 36
-      : 34;
-    camState.target.set(0, 0.5, 0);
-    updateCameraTransform();
+  function resetCamera(slot) {
+    const applyReset = (s) => {
+      clearFollowFox(s);
+      const cs = s === 1 ? camState2 : camState;
+      cs.yaw = Math.PI * 0.25;
+      cs.pitch = 0.72;
+      cs.distance = currentIsland
+        ? currentIsland.sizeKey === 'large'
+          ? (splitScreenEnabled ? 28 : 42)
+          : currentIsland.sizeKey === 'small'
+          ? 30
+          : 36
+        : 34;
+      if (splitScreenEnabled && currentIsland) {
+        const anchor = s === 1 ? (currentIsland.p2HubTile || currentIsland.hubTile) : currentIsland.hubTile;
+        cs.target.set(anchor ? anchor.wx : 0, 0.5, anchor ? anchor.wz : 0);
+      } else {
+        cs.target.set(0, 0.5, 0);
+      }
+      updateCameraTransform(s);
+    };
+    if (typeof slot === 'number') {
+      applyReset(slot === 1 ? 1 : 0);
+    } else {
+      applyReset(0);
+      applyReset(1);
+    }
   }
 
-  function focusOn(x, z) {
+  function focusOn(x, z, slot) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-    camState.target.set(x, 0.5, z);
-    updateCameraTransform();
+    const s = slot === 1 && splitScreenEnabled ? 1 : 0;
+    clearFollowFox(s);
+    const cs = getCamState(s);
+    cs.target.set(x, 0.5, z);
+    clampTarget(cs);
+    updateCameraTransform(s);
+  }
+
+  function getCameraTargetTile(slot) {
+    if (!currentIsland) return null;
+    const s = slot === 1 && splitScreenEnabled ? 1 : 0;
+    const cs = getCamState(s);
+    const gx = Math.floor(cs.target.x + currentIsland.gridSize / 2);
+    const gz = Math.floor(cs.target.z + currentIsland.gridSize / 2);
+    return currentIsland.tileMap.get(`${gx},${gz}`) || null;
   }
 
   function setPowerSaver(enabled) {
@@ -2347,11 +2459,25 @@ window.Scene3D = (function () {
     if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
   }
 
+  function setRayFromClient(clientX, clientY) {
+    const slot = getSlotAtX(clientX);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    if (splitScreenEnabled) {
+      const halfW = w * 0.5;
+      const localX = slot === 1 ? clientX - halfW : clientX;
+      mouseNdc.x = (localX / halfW) * 2 - 1;
+    } else {
+      mouseNdc.x = (clientX / w) * 2 - 1;
+    }
+    mouseNdc.y = -(clientY / h) * 2 + 1;
+    raycaster.setFromCamera(mouseNdc, getCamera(slot));
+    return slot;
+  }
+
   function pickTerrainTile(clientX, clientY) {
     if (!terrainMesh || !currentIsland) return null;
-    mouseNdc.x = (clientX / window.innerWidth) * 2 - 1;
-    mouseNdc.y = -(clientY / window.innerHeight) * 2 + 1;
-    raycaster.setFromCamera(mouseNdc, camera);
+    setRayFromClient(clientX, clientY);
     const hits = raycaster.intersectObject(terrainMesh, false);
     if (!hits.length) return null;
     const pt = hits[0].point;
@@ -2403,9 +2529,11 @@ window.Scene3D = (function () {
       }
 
       suppressNextClick = false;
-      camState.lastX = e.clientX;
-      camState.lastY = e.clientY;
-      camState.movedDist = 0;
+      activeCamSlot = getSlotAtX(e.clientX);
+      const cs = getCamState(activeCamSlot);
+      cs.lastX = e.clientX;
+      cs.lastY = e.clientY;
+      cs.movedDist = 0;
 
       if (e.button === 2 && dragBuild.active) {
         cancelDragBuild(false);
@@ -2413,7 +2541,7 @@ window.Scene3D = (function () {
       }
 
       if (e.button === 2 || e.shiftKey) {
-        camState.isPanning = true;
+        cs.isPanning = true;
         return;
       }
 
@@ -2426,29 +2554,32 @@ window.Scene3D = (function () {
             dragBuild.endTile = startTile;
             dragBuild.downX = e.clientX;
             dragBuild.downY = e.clientY;
+            dragBuild.slot = activeCamSlot;
 
             if (batchDrawLocked || e.altKey || e.ctrlKey || e.metaKey) {
               dragBuild.active = true;
               if (ghostMesh) ghostMesh.visible = false;
               hideRangeIndicator();
-              if (onDragBuildChangeCb) onDragBuildChangeCb(startTile, startTile);
+              if (onDragBuildChangeCb) onDragBuildChangeCb(startTile, startTile, activeCamSlot);
               return;
             }
 
             if (dragBuild.timer) clearTimeout(dragBuild.timer);
+            const slotSnap = activeCamSlot;
             dragBuild.timer = setTimeout(() => {
               dragBuild.timer = null;
-              if (camState.isDragging && camState.movedDist < 10 && ghostBuildingType && dragBuild.startTile && !pinchState.active) {
-                camState.isDragging = false;
+              const csCheck = getCamState(slotSnap);
+              if (csCheck.isDragging && csCheck.movedDist < 10 && ghostBuildingType && dragBuild.startTile && !pinchState.active) {
+                csCheck.isDragging = false;
                 dragBuild.active = true;
                 if (ghostMesh) ghostMesh.visible = false;
                 hideRangeIndicator();
-                if (onDragBuildChangeCb) onDragBuildChangeCb(dragBuild.startTile, dragBuild.endTile || dragBuild.startTile);
+                if (onDragBuildChangeCb) onDragBuildChangeCb(dragBuild.startTile, dragBuild.endTile || dragBuild.startTile, slotSnap);
               }
             }, 220);
           }
         }
-        camState.isDragging = true;
+        cs.isDragging = true;
       }
     });
 
@@ -2460,6 +2591,8 @@ window.Scene3D = (function () {
       if (pinchState.active && activePointers.size >= 2) {
         const m = getTwoPointerMetrics();
         if (m) {
+          const pSlot = getSlotAtX(m.midX);
+          const cs = getCamState(pSlot);
           const deltaDist = pinchState.prevDist - m.dist;
           const midDx = m.midX - pinchState.prevMidX;
           const midDy = m.midY - pinchState.prevMidY;
@@ -2468,74 +2601,79 @@ window.Scene3D = (function () {
           pinchState.prevMidY = m.midY;
 
           if (Math.abs(deltaDist) > 0.4) {
-            zoomCamera(deltaDist * 0.065);
+            zoomCamera(deltaDist * 0.065, pSlot);
           }
-          const speed = camState.distance * 0.0016;
-          const right = new THREE.Vector3(Math.cos(camState.yaw), 0, -Math.sin(camState.yaw));
-          const forward = new THREE.Vector3(-Math.sin(camState.yaw), 0, -Math.cos(camState.yaw));
-          camState.target.addScaledVector(right, -midDx * speed);
-          camState.target.addScaledVector(forward, midDy * speed);
-          camState.target.x = Math.max(-14, Math.min(14, camState.target.x));
-          camState.target.z = Math.max(-14, Math.min(14, camState.target.z));
-          updateCameraTransform();
+          clearFollowFox(pSlot);
+          const speed = cs.distance * 0.0016;
+          const right = new THREE.Vector3(Math.cos(cs.yaw), 0, -Math.sin(cs.yaw));
+          const forward = new THREE.Vector3(-Math.sin(cs.yaw), 0, -Math.cos(cs.yaw));
+          cs.target.addScaledVector(right, -midDx * speed);
+          cs.target.addScaledVector(forward, midDy * speed);
+          clampTarget(cs);
+          updateCameraTransform(pSlot);
         }
         return;
       }
 
-      const dx = e.clientX - camState.lastX;
-      const dy = e.clientY - camState.lastY;
-      camState.lastX = e.clientX;
-      camState.lastY = e.clientY;
+      const cs = getCamState(activeCamSlot);
+      const dx = e.clientX - cs.lastX;
+      const dy = e.clientY - cs.lastY;
+      cs.lastX = e.clientX;
+      cs.lastY = e.clientY;
 
       if (dragBuild.active) {
         const curTile = pickTerrainTile(e.clientX, e.clientY);
         if (curTile && (!dragBuild.endTile || curTile.gx !== dragBuild.endTile.gx || curTile.gz !== dragBuild.endTile.gz)) {
           dragBuild.endTile = curTile;
-          if (onDragBuildChangeCb) onDragBuildChangeCb(dragBuild.startTile, dragBuild.endTile);
+          if (onDragBuildChangeCb) onDragBuildChangeCb(dragBuild.startTile, dragBuild.endTile, dragBuild.slot || 0);
         }
         return;
       }
 
-      if (camState.isDragging) {
-        camState.movedDist += Math.hypot(dx, dy);
-        if (dragBuild.timer && camState.movedDist >= 10) {
+      if (cs.isDragging) {
+        cs.movedDist += Math.hypot(dx, dy);
+        if (dragBuild.timer && cs.movedDist >= 10) {
           clearTimeout(dragBuild.timer);
           dragBuild.timer = null;
           dragBuild.startTile = null;
         }
-        camState.yaw -= dx * 0.007;
-        camState.pitch = Math.max(0.32, Math.min(1.22, camState.pitch - dy * 0.006));
-        updateCameraTransform();
-      } else if (camState.isPanning) {
-        camState.movedDist += Math.hypot(dx, dy);
-        const speed = camState.distance * 0.0014;
-        const right = new THREE.Vector3(Math.cos(camState.yaw), 0, -Math.sin(camState.yaw));
-        const forward = new THREE.Vector3(-Math.sin(camState.yaw), 0, -Math.cos(camState.yaw));
-        camState.target.addScaledVector(right, -dx * speed);
-        camState.target.addScaledVector(forward, dy * speed);
-        camState.target.x = Math.max(-14, Math.min(14, camState.target.x));
-        camState.target.z = Math.max(-14, Math.min(14, camState.target.z));
-        updateCameraTransform();
+        cs.yaw -= dx * 0.007;
+        cs.pitch = Math.max(0.32, Math.min(1.22, cs.pitch - dy * 0.006));
+        updateCameraTransform(activeCamSlot);
+      } else if (cs.isPanning) {
+        cs.movedDist += Math.hypot(dx, dy);
+        clearFollowFox(activeCamSlot);
+        const speed = cs.distance * 0.0014;
+        const right = new THREE.Vector3(Math.cos(cs.yaw), 0, -Math.sin(cs.yaw));
+        const forward = new THREE.Vector3(-Math.sin(cs.yaw), 0, -Math.cos(cs.yaw));
+        cs.target.addScaledVector(right, -dx * speed);
+        cs.target.addScaledVector(forward, dy * speed);
+        clampTarget(cs);
+        updateCameraTransform(activeCamSlot);
       } else if (onTileHoverCb && e.pointerType !== 'touch') {
-        onTileHoverCb(pickTerrainTile(e.clientX, e.clientY));
+        const hSlot = getSlotAtX(e.clientX);
+        onTileHoverCb(pickTerrainTile(e.clientX, e.clientY), hSlot);
       }
     });
 
     function handlePointerEnd(e, isCancel) {
       activePointers.delete(e.pointerId);
+      const cs = getCamState(activeCamSlot);
 
       if (pinchState.active) {
         if (activePointers.size < 2) {
           pinchState.active = false;
           const remaining = Array.from(activePointers.values())[0];
           if (remaining) {
-            camState.lastX = remaining.x;
-            camState.lastY = remaining.y;
+            cs.lastX = remaining.x;
+            cs.lastY = remaining.y;
           }
         }
         if (activePointers.size === 0) {
           camState.isDragging = false;
           camState.isPanning = false;
+          camState2.isDragging = false;
+          camState2.isPanning = false;
         }
         return;
       }
@@ -2547,32 +2685,36 @@ window.Scene3D = (function () {
       if (dragBuild.active && (e.button === 0 || e.pointerType === 'touch')) {
         const sTile = dragBuild.startTile;
         const eTile = dragBuild.endTile || sTile;
+        const dSlot = dragBuild.slot || 0;
         dragBuild.active = false;
         dragBuild.startTile = null;
         dragBuild.endTile = null;
         clearBatchPreview();
         if (!isCancel && sTile && eTile && onDragBuildCommitCb) {
-          onDragBuildCommitCb(sTile, eTile);
+          onDragBuildCommitCb(sTile, eTile, dSlot);
         }
         return;
       }
 
       const clickThreshold = e.pointerType === 'touch' ? 12 : 6;
-      const wasClick = !isCancel && !suppressNextClick && camState.movedDist < clickThreshold && (e.button === 0 || e.pointerType === 'touch') && camState.isDragging;
+      const wasClick = !isCancel && !suppressNextClick && cs.movedDist < clickThreshold && (e.button === 0 || e.pointerType === 'touch') && cs.isDragging;
       camState.isDragging = false;
       camState.isPanning = false;
+      camState2.isDragging = false;
+      camState2.isPanning = false;
       if (!wasClick) return;
 
+      const clickSlot = getSlotAtX(e.clientX);
       const entHit = pickAt(e.clientX, e.clientY, [foxGroup, buildingGroup], true);
       if (entHit && onEntityClickCb) {
         const ud = entHit.object.userData;
         if (ud && (ud.kind === 'fox' || ud.kind === 'building')) {
-          if (onEntityClickCb(ud)) return;
+          if (onEntityClickCb(ud, clickSlot)) return;
         }
       }
 
       const tile = pickTerrainTile(e.clientX, e.clientY);
-      if (tile && onTileClickCb) onTileClickCb(tile, e.pointerType);
+      if (tile && onTileClickCb) onTileClickCb(tile, e.pointerType, clickSlot);
     }
 
     window.addEventListener('pointerup', (e) => handlePointerEnd(e, false));
@@ -2582,25 +2724,34 @@ window.Scene3D = (function () {
       'wheel',
       (e) => {
         e.preventDefault();
-        zoomCamera(e.deltaY * 0.014);
+        wheelSlot = getSlotAtX(e.clientX);
+        zoomCamera(e.deltaY * 0.014, wheelSlot);
       },
       { passive: false }
     );
   }
 
   function pickAt(clientX, clientY, targets, recursive) {
-    mouseNdc.x = (clientX / window.innerWidth) * 2 - 1;
-    mouseNdc.y = -(clientY / window.innerHeight) * 2 + 1;
-    raycaster.setFromCamera(mouseNdc, camera);
+    setRayFromClient(clientX, clientY);
     const hits = raycaster.intersectObjects(targets, !!recursive);
     return hits.length > 0 ? hits[0] : null;
   }
 
   function onResize() {
     if (!camera || !renderer) return;
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    if (splitScreenEnabled && camera2) {
+      const halfW = Math.max(1, Math.floor(w * 0.5));
+      camera.aspect = halfW / h;
+      camera.updateProjectionMatrix();
+      camera2.aspect = Math.max(1, w - halfW) / h;
+      camera2.updateProjectionMatrix();
+    } else {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    renderer.setSize(w, h);
   }
 
   function render(dt) {
@@ -2644,7 +2795,42 @@ window.Scene3D = (function () {
       particleSystem.geometry.attributes.position.needsUpdate = true;
     }
 
-    renderer.render(scene, camera);
+    // 鏡頭跟隨指定狐狸（平滑插值追蹤牠跑到哪裡）
+    const slotCount = splitScreenEnabled ? 2 : 1;
+    const followLerp = 1 - Math.exp(-8.5 * Math.max(dt, 0.001));
+    for (let s = 0; s < slotCount; s++) {
+      const fid = followFoxIds[s];
+      if (fid == null) continue;
+      const mesh = foxMeshes.get(fid);
+      if (!mesh) {
+        clearFollowFox(s);
+        continue;
+      }
+      const cs = getCamState(s);
+      cs.target.x += (mesh.position.x - cs.target.x) * followLerp;
+      cs.target.z += (mesh.position.z - cs.target.z) * followLerp;
+      updateCameraTransform(s);
+    }
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    if (splitScreenEnabled && camera2) {
+      const halfW = Math.floor(w * 0.5);
+      renderer.setScissorTest(true);
+      // 左半畫面：P1 視角
+      renderer.setViewport(0, 0, halfW, h);
+      renderer.setScissor(0, 0, halfW, h);
+      renderer.render(scene, camera);
+      // 右半畫面：P2 視角
+      renderer.setViewport(halfW, 0, w - halfW, h);
+      renderer.setScissor(halfW, 0, w - halfW, h);
+      renderer.render(scene, camera2);
+      renderer.setScissorTest(false);
+    } else {
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, w, h);
+      renderer.render(scene, camera);
+    }
   }
 
   return {
@@ -2673,6 +2859,11 @@ window.Scene3D = (function () {
     panCamera,
     resetCamera,
     focusOn,
+    setFollowFox,
+    getFollowFox,
+    clearFollowFox,
+    setSplitScreen,
+    getCameraTargetTile,
     setPowerSaver,
     preloadModel: requestGlbModel,
     render

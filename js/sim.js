@@ -1,4 +1,4 @@
-// Foxylinders 孤島聚落生存模擬引擎 (v1.3.0)
+// Fox Lander 孤島聚落生存模擬引擎 (v2.0.0)
 // 支援：開局無建築露宿、材料分級住宅、河流架橋與懸崖繞路尋路、採集範圍自訂、診所/醫院防病死、雙人模式
 window.FoxSim = (function () {
   let state = null;
@@ -199,7 +199,7 @@ window.FoxSim = (function () {
       }
     }
 
-    const requestedShape = options.shapeKey || 'random';
+    const requestedShape = mode === 'two_player' && twoPlayerSub === 'versus' ? 'versus_twin' : (options.shapeKey || 'random');
     island = window.IslandGenerator.generate(sizeKey, options.seed, requestedShape);
     const diffCfg = cfg.DIFFICULTIES[difficulty] || cfg.DIFFICULTIES.normal;
     pathVersion = 1;
@@ -238,7 +238,13 @@ window.FoxSim = (function () {
         bridgesBuilt: 0,
         ironCollected: 0,
         copperCollected: 0,
-        survivedWinter: false
+        survivedWinter: false,
+        demolishedCount: 0,
+        rotateCount: 0,
+        used16x: false,
+        builtAtNight: false,
+        followSeconds: 0,
+        versusBuilt: false
       }
     };
 
@@ -1151,10 +1157,16 @@ window.FoxSim = (function () {
     return list;
   }
 
-  function canPlaceBuilding(type, tile, areaSize, rotation) {
+  function canPlaceBuilding(type, tile, areaSize, rotation, ownerOpt) {
     if (!tile) return false;
     const def = window.GAME_CONFIG.BUILDINGS[type];
     if (!def) return false;
+    const own = ownerOpt || (state && state.activePlayer) || 1;
+
+    // 雙人領地競賽（雙島對決）：只允許在自己陣營的孤島上建造
+    if (isTwoPlayerVersus() && tile.islandId && tile.islandId !== own) {
+      return false;
+    }
 
     // 過河木橋：只能蓋在河道格子上，且該格尚未有橋
     if (def.placeOn === 'river') {
@@ -1167,6 +1179,7 @@ window.FoxSim = (function () {
     const footprint = getFootprintTiles(tile, size, rot, type);
     if (!footprint || footprint.length !== dims.w * dims.h) return false;
     for (const t of footprint) {
+      if (isTwoPlayerVersus() && t.islandId && t.islandId !== own) return false;
       if (!t.buildable || t.buildingId || t.resourceId || t.supplyZoneId) return false;
     }
     if (def.requireNear === 'water' && !footprint.some((t) => t.nearWater)) return false;
@@ -1214,12 +1227,25 @@ window.FoxSim = (function () {
 
     let spendInfo = { fromInitial: {}, fromWarehouse: {} };
     if (!isFree) {
-      if (!canPlaceBuilding(type, tile, areaSize, rotation)) return null;
+      if (!canPlaceBuilding(type, tile, areaSize, rotation, owner)) {
+        if (isTwoPlayerVersus() && tile && tile.islandId && tile.islandId !== owner) {
+          toast(`⚠️ 這是 P${tile.islandId} 的孤島！請在 P${owner} 自己的島上建造。`);
+        }
+        return null;
+      }
       if (!canAfford(cost, owner)) {
         toast('物資不足，無法建造！');
         return null;
       }
       spendInfo = spendWithBreakdown(cost, owner);
+    }
+    if (!isFree && state && state.stats) {
+      if (state.dayProgress >= 0.72 || state.dayProgress <= 0.14) {
+        state.stats.builtAtNight = true;
+      }
+      if (isTwoPlayerVersus()) {
+        state.stats.versusBuilt = true;
+      }
     }
 
     const haulQueue = isFree ? [] : buildHaulQueueFromSpend(spendInfo);
@@ -1292,6 +1318,7 @@ window.FoxSim = (function () {
           'good'
         );
       }
+      checkAchievements();
       notifyDirty();
     } else if (!isFree) {
       assignWorker(b.id, true);
@@ -1321,7 +1348,7 @@ window.FoxSim = (function () {
     const width = Math.floor((maxX - minX) / stepX) + 1;
     const height = Math.floor((maxZ - minZ) / stepZ) + 1;
 
-    const bucket = getResBucket(pOwner);
+    const bucket = getDisplayResources(pOwner);
     const rem = { ...bucket };
     const totalCost = {};
     const items = [];
@@ -1335,7 +1362,7 @@ window.FoxSim = (function () {
         if (items.length >= MAX_BATCH) break;
         const t = island.tileMap.get(`${gx},${gz}`);
         if (!t) continue;
-        const okTerrain = canPlaceBuilding(type, t, sz, rot);
+        const okTerrain = canPlaceBuilding(type, t, sz, rot, pOwner);
         if (!okTerrain) {
           items.push({ tile: t, state: 'invalid', areaSize: sz, w: dims.w, h: dims.h, rotation: rot });
           continue;
@@ -1483,6 +1510,10 @@ window.FoxSim = (function () {
     window.Scene3D.addOrUpdateBuildingMesh(b);
     if (getWorkersOf(b.id).length === 0) {
       assignWorker(b.id, true);
+    }
+    if (state && state.stats) {
+      state.stats.demolishedCount = (state.stats.demolishedCount || 0) + 1;
+      checkAchievements();
     }
     const pctLeft = Math.round((1 - b.progress) * 100);
     log(`🧨 開始拆除「${def.name}」（從目前結構 ${pctLeft}% 直接拆除），等待狐狸拆除完工…`, 'warn');
@@ -2871,6 +2902,43 @@ window.FoxSim = (function () {
     if (avgHappy >= 80 && state.foxes.length > 0) unlock('happy_bronze');
     if (state.stats.survivedWinter) unlock('happy_iron');
     if (avgHappy >= 95 && state.foxes.length >= 10) unlock('happy_gold');
+
+    // 9. 奇葩趣味成就（12 項）
+    if (state.stats.builtAtNight) unlock('quirky_night_owl');
+    if (state.stats.used16x || state.speed >= 16) unlock('quirky_speed_demon');
+    if ((state.stats.bridgesBuilt || 0) >= 5) unlock('quirky_bridge_lover');
+    if ((state.stats.followSeconds || 0) >= 10) unlock('quirky_stalker');
+    if ((state.stats.demolishedCount || 0) >= 3) unlock('quirky_demolish');
+    if (activeBuildings.filter((b) => b.type === 'campfire').length >= 3) unlock('quirky_campfire_party');
+    if (activeBuildings.filter((b) => b.type === 'swing').length >= 3) unlock('quirky_swing_park');
+    if ((state.stats.rotateCount || 0) >= 12) unlock('quirky_rotate_frenzy');
+    const hasAnyHouse = state.buildings.some((b) => {
+      const d = window.GAME_CONFIG.BUILDINGS[b.type];
+      return d && d.isHouse;
+    });
+    if (state.day >= 10 && !hasAnyHouse && state.foxes.length > 0) unlock('quirky_homeless_boss');
+    if (getWarehouseStored(1) >= 300 || (isTwoPlayerVersus() && getWarehouseStored(2) >= 300)) unlock('quirky_hoarder');
+    const hasKitchen = activeBuildings.some((b) => b.type === 'kitchen');
+    const hasWindmill = activeBuildings.some((b) => b.type === 'windmill');
+    const hasFishing = activeBuildings.some((b) => b.type === 'fishing');
+    if (hasKitchen && hasWindmill && hasFishing) unlock('quirky_chef_army');
+    if (state.stats.versusBuilt) unlock('quirky_twin_rivals');
+  }
+
+  function recordQuirkyStat(kind, delta) {
+    if (!state || !state.stats) return;
+    if (kind === 'rotate') {
+      state.stats.rotateCount = (state.stats.rotateCount || 0) + (delta || 1);
+      if (state.stats.rotateCount >= 12) checkAchievements();
+    } else if (kind === 'followSeconds') {
+      state.stats.followSeconds = (state.stats.followSeconds || 0) + (delta || 0);
+      if (state.stats.followSeconds >= 10 && !state.achievements.includes('quirky_stalker')) {
+        checkAchievements();
+      }
+    } else if (kind === 'used16x') {
+      state.stats.used16x = true;
+      checkAchievements();
+    }
   }
 
   function checkEndConditions() {
@@ -3008,6 +3076,10 @@ window.FoxSim = (function () {
       if (!state.resources.flour) state.resources.flour = 0;
       if (!Array.isArray(state.initialSupplies)) state.initialSupplies = [];
       if (!state.discoveredSeeds) state.discoveredSeeds = window.GAME_CONFIG.SEASONAL_PLANTS.spring.map((p) => p.id);
+      if (!state.stats) state.stats = {};
+      state.stats.demolishedCount = state.stats.demolishedCount || 0;
+      state.stats.rotateCount = state.stats.rotateCount || 0;
+      state.stats.followSeconds = state.stats.followSeconds || 0;
 
       for (const z of state.initialSupplies) {
         if (!z.exhausted) {
@@ -3412,8 +3484,15 @@ window.FoxSim = (function () {
     exportSnapshot,
     applyNetworkSnapshot,
     executeRemoteAction,
+    recordQuirkyStat,
     setSpeed: (sp) => {
-      if (state) state.speed = sp;
+      if (state) {
+        state.speed = sp;
+        if (sp >= 16 && state.stats) {
+          state.stats.used16x = true;
+          checkAchievements();
+        }
+      }
     }
   };
 })();

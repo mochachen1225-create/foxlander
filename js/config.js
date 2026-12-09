@@ -1,4 +1,4 @@
-// Foxylinders 遊戲核心設定檔 (v1.4.0)
+// Fox Lander 遊戲核心設定檔 (v2.0.0)
 window.GAME_CONFIG = {
   SAVE_KEY: 'foxylinders_save_v3',
   DAYS_PER_YEAR: 120,
@@ -122,7 +122,8 @@ window.GAME_CONFIG = {
     twin: { id: 'twin', label: '⛰️ 雙子連島', desc: '兩座主島由沙洲地峽相連' },
     archipelago: { id: 'archipelago', label: '🗺️ 群島星羅', desc: '主島周圍環繞多座衛星小島' },
     fjord: { id: 'fjord', label: '🌊 峽灣長島', desc: '狹長帶深凹海灣的探索島嶼' },
-    star: { id: 'star', label: '⭐ 海星岬角', desc: '多條半島向外延伸的星形海岸' }
+    star: { id: 'star', label: '⭐ 海星岬角', desc: '多條半島向外延伸的星形海岸' },
+    versus_twin: { id: 'versus_twin', label: '🏝️ 雙島對決', desc: 'P1 西島與 P2 東島隔海對望，各自獨立發展競賽' }
   },
 
   // 目標模式：30 天、60 天、120 天
@@ -160,7 +161,7 @@ window.GAME_CONFIG = {
     versus: {
       id: 'versus',
       name: '⚔️ 雙人領地競賽',
-      desc: 'P1 橘狐隊與 P2 藍狐隊各自擁有獨立物資與狐狸，30 天後比較誰的聚落分數更高！',
+      desc: 'P1 橘狐隊與 P2 藍狐隊各自獨佔一座獨立孤島、互不干擾，30 天後比拚誰的聚落分數更高！',
       targetDays: 30
     }
   },
@@ -552,10 +553,11 @@ window.GAME_CONFIG = {
   ACHIEVEMENT_TIERS: {
     bronze: { label: '銅', badge: '🥉 銅牌', color: '#b87333' },
     iron: { label: '鐵', badge: '⛓️ 鐵牌', color: '#6b7a8c' },
-    gold: { label: '金', badge: '🥇 金牌', color: '#d49b1a' }
+    gold: { label: '金', badge: '🥇 金牌', color: '#d49b1a' },
+    fun: { label: '奇葩', badge: '🤪 奇葩', color: '#8b46d9' }
   },
 
-  // 多階級成就系統（銅 / 鐵 / 金，共 24 項）
+  // 多階級成就系統（銅 / 鐵 / 金 / 奇葩趣味，共 36 項）
   ACHIEVEMENTS: [
     // 1. 生存天數
     { id: 'survive_bronze', tier: 'bronze', category: '生存天數', icon: '🌱', name: '孤島新手（銅）', desc: '在孤島上生存達到第 15 天' },
@@ -595,6 +597,20 @@ window.GAME_CONFIG = {
     // 8. 幸福與嚴冬
     { id: 'happy_bronze', tier: 'bronze', category: '幸福嚴冬', icon: '😊', name: '溫馨營地（銅）', desc: '全島平均幸福度達到 80% 以上' },
     { id: 'happy_iron', tier: 'iron', category: '幸福嚴冬', icon: '❄️', name: '寒冬倖存者（鐵）', desc: '成功度過第一個冬天迎來第二年春天' },
-    { id: 'happy_gold', tier: 'gold', category: '幸福嚴冬', icon: '🌈', name: '幸福天堂（金）', desc: '全島平均幸福度達 95% 以上且擁有至少 10 隻狐狸' }
+    { id: 'happy_gold', tier: 'gold', category: '幸福嚴冬', icon: '🌈', name: '幸福天堂（金）', desc: '全島平均幸福度達 95% 以上且擁有至少 10 隻狐狸' },
+
+    // 9. 奇葩趣味成就（12 項）
+    { id: 'quirky_night_owl', tier: 'fun', category: '奇葩趣味', icon: '🦉', name: '半夜不睡覺', desc: '在夜晚時段放置設施開工，孤島肝帝就是你！' },
+    { id: 'quirky_speed_demon', tier: 'fun', category: '奇葩趣味', icon: '⚡', name: '時間加速狂魔', desc: '開啟 x16 極速模式，讓狐狸跑出殘影！' },
+    { id: 'quirky_bridge_lover', tier: 'fun', category: '奇葩趣味', icon: '🌉', name: '造橋狂魔', desc: '累計建造 5 座以上的過河木橋，河神都認得你了！' },
+    { id: 'quirky_stalker', tier: 'fun', category: '奇葩趣味', icon: '👀', name: '狐狸跟蹤狂', desc: '點擊狐狸並開啟鏡頭跟隨累計達 10 秒，偷窺牠的一舉一動！' },
+    { id: 'quirky_demolish', tier: 'fun', category: '奇葩趣味', icon: '🧨', name: '拆遷辦主任', desc: '親手下令拆除累計 3 座設施，「這塊地我要都更！」' },
+    { id: 'quirky_campfire_party', tier: 'fun', category: '奇葩趣味', icon: '🔥', name: '營火晚會主辦人', desc: '島上同時擁有 3 座以上溫暖營火，暖到冬天像夏天！' },
+    { id: 'quirky_swing_park', tier: 'fun', category: '奇葩趣味', icon: '🛝', name: '狐狸遊樂園', desc: '島上同時擁有 3 座以上盪鞦韆，全島狐狸集體翹班去玩！' },
+    { id: 'quirky_rotate_frenzy', tier: 'fun', category: '奇葩趣味', icon: '🌀', name: '原地轉圈圈', desc: '建造時累計按旋轉鍵（R）轉建築達 12 次，完美主義強迫症！' },
+    { id: 'quirky_homeless_boss', tier: 'fun', category: '奇葩趣味', icon: '⛺', name: '野營大師', desc: '撐到第 10 天還沒蓋任何住宅，全員露宿看星星！' },
+    { id: 'quirky_hoarder', tier: 'fun', category: '奇葩趣味', icon: '📦', name: '松鼠囤積癖', desc: '物資倉庫內同時囤積超過 300 份總物資，滿到溢出來！' },
+    { id: 'quirky_chef_army', tier: 'fun', category: '奇葩趣味', icon: '🍳', name: '孤島米其林', desc: '同時擁有狐狸廚房、磨粉風車與岸邊漁屋，打造吃貨天堂！' },
+    { id: 'quirky_twin_rivals', tier: 'fun', category: '奇葩趣味', icon: '⚔️', name: '隔海叫陣', desc: '在雙人領地競賽的雙島地圖中建造第 1 座設施！' }
   ]
 };
