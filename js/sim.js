@@ -681,6 +681,8 @@ window.FoxSim = (function () {
 
     if (!fox.path.length) {
       fox.isMoving = false;
+      fox.vx = 0;
+      fox.vz = 0;
       return 'arrived';
     }
 
@@ -688,21 +690,97 @@ window.FoxSim = (function () {
     const dx = wp.wx - fox.x;
     const dz = wp.wz - fox.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 0.16) {
-      fox.x = wp.wx;
-      fox.z = wp.wz;
+    if (dist < 0.26) {
       fox.path.shift();
       if (!fox.path.length) {
         fox.isMoving = false;
+        fox.vx = 0;
+        fox.vz = 0;
         return 'arrived';
       }
       return 'moving';
     }
 
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    // 右手法線向量（靠右禮讓規則：兩隻迎面相遇的狐狸會各自往自己的右側閃避，絕不正面對撞）
+    const rightX = -dirZ;
+    const rightZ = dirX;
+
+    // 每隻狐狸帶有些微個人車道偏移（±0.10），同向結伴走也不會疊成一直線
+    const onBridgeNow = !!(startTile && startTile.terrain === 'river' && hasActiveBridgeOnTile(startTile));
+    const laneScale = onBridgeNow ? 0.04 : 0.05;
+    const laneOffset = (((fox.id || 1) % 5) - 2) * laneScale;
+    let steerX = rightX * laneOffset * 0.45;
+    let steerZ = rightZ * laneOffset * 0.45;
+
+    // 前瞻避障：偵測前方 1.05 格內的其他狐狸並平滑繞行
+    const avoidRadius = onBridgeNow ? 0.68 : 1.05;
+    const foxes = state ? state.foxes : null;
+    if (foxes && foxes.length > 1) {
+      for (let i = 0; i < foxes.length; i++) {
+        const other = foxes[i];
+        if (other === fox) continue;
+        const rx = other.x - fox.x;
+        const rz = other.z - fox.z;
+        const d = Math.hypot(rx, rz);
+        if (d < 0.001 || d >= avoidRadius) continue;
+
+        const ahead = rx * dirX + rz * dirZ;
+        if (ahead < -0.12) continue; // 已在身後不需避讓
+        const lat = rx * rightX + rz * rightZ;
+        if (Math.abs(lat) > (onBridgeNow ? 0.45 : 0.72)) continue;
+
+        const weight = (1 - d / avoidRadius);
+        const strength = weight * (onBridgeNow ? 0.85 : 1.25);
+        // 優先靠右禮讓；若對方已明顯在我右側則改往左閃
+        const sideSign = lat > 0.18 ? -1 : 1;
+        steerX += rightX * sideSign * strength - (rx / d) * weight * 0.25;
+        steerZ += rightZ * sideSign * strength - (rz / d) * weight * 0.25;
+      }
+    }
+
+    let moveDx = dirX + steerX;
+    let moveDz = dirZ + steerZ;
+    const moveLen = Math.hypot(moveDx, moveDz) || 1;
+    moveDx /= moveLen;
+    moveDz /= moveLen;
+
     const step = Math.min(dist, speed * dt);
-    fox.x += (dx / dist) * step;
-    fox.z += (dz / dist) * step;
-    fox.facing = Math.atan2(dx, dz);
+    let nx = fox.x + moveDx * step;
+    let nz = fox.z + moveDz * step;
+
+    // 確認避障後的落點仍在合法可通行地形（絕不踩水或穿牆），否則退回直走格線
+    const candTile = worldToTile(nx, nz);
+    const steeredValid =
+      candTile &&
+      isWalkableTile(candTile) &&
+      (candTile.key === startTile.key ||
+        (Math.abs(startTile.gx - candTile.gx) + Math.abs(startTile.gz - candTile.gz) === 1 &&
+          canStepBetween(startTile, candTile)));
+
+    if (!steeredValid) {
+      moveDx = dirX;
+      moveDz = dirZ;
+      nx = fox.x + dirX * step;
+      nz = fox.z + dirZ * step;
+    }
+
+    fox.x = nx;
+    fox.z = nz;
+    fox.vx = moveDx * speed;
+    fox.vz = moveDz * speed;
+
+    // 平滑插值轉向，閃避動作自然不抽搐
+    const targetFacing = Math.atan2(moveDx, moveDz);
+    if (typeof fox.facing === 'number') {
+      let diff = targetFacing - fox.facing;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      fox.facing += diff * Math.min(1, dt * 12);
+    } else {
+      fox.facing = targetFacing;
+    }
     fox.isMoving = true;
 
     const tileNow = worldToTile(fox.x, fox.z);
@@ -1860,10 +1938,9 @@ window.FoxSim = (function () {
     if (changed) notifyDirty();
   }
 
-  // 狐狸防重疊排斥：確保任何兩隻狐狸不會疊在一起，同時絕不把狐狸推出可通行陸地或橋樑護欄
+  // 狐狸防重疊排斥＋對撞側向滑移：確保任何兩隻狐狸不會疊在一起或正面頂牛，同時絕不推出可通行陸地或橋樑護欄
   function resolveFoxSeparation() {
     if (!state || !island || state.foxes.length < 2) return;
-    const minDist = 0.48;
     const foxes = state.foxes;
     for (let i = 0; i < foxes.length; i++) {
       for (let j = i + 1; j < foxes.length; j++) {
@@ -1872,6 +1949,14 @@ window.FoxSim = (function () {
         let dx = a.x - b.x;
         let dz = a.z - b.z;
         let dist = Math.hypot(dx, dz);
+
+        const ta = worldToTile(a.x, a.z);
+        const tb = worldToTile(b.x, b.z);
+        const onBridge =
+          (ta && ta.terrain === 'river' && hasActiveBridgeOnTile(ta)) ||
+          (tb && tb.terrain === 'river' && hasActiveBridgeOnTile(tb));
+        const minDist = onBridge ? 0.36 : 0.56;
+
         if (dist >= minDist) continue;
         if (dist < 0.001) {
           const ang = ((a.id * 1.618 + b.id * 2.399) % (Math.PI * 2));
@@ -1882,6 +1967,10 @@ window.FoxSim = (function () {
         const push = (minDist - dist) * 0.52;
         const ux = dx / dist;
         const uz = dz / dist;
+        // 側向切線滑移（靠右錯身），避免兩隻迎面相遇的狐狸只被往後推而原地頂牛
+        const tx = -uz;
+        const tz = ux;
+        const slide = (a.isMoving && b.isMoving) ? push * 0.42 : push * 0.18;
 
         const tryNudge = (f, nx, nz) => {
           const fromT = worldToTile(f.x, f.z);
@@ -1899,8 +1988,8 @@ window.FoxSim = (function () {
           }
         };
 
-        tryNudge(a, a.x + ux * push, a.z + uz * push);
-        tryNudge(b, b.x - ux * push, b.z - uz * push);
+        tryNudge(a, a.x + ux * push + tx * slide, a.z + uz * push + tz * slide);
+        tryNudge(b, b.x - ux * push - tx * slide, b.z - uz * push - tz * slide);
       }
     }
   }

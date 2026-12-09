@@ -34,6 +34,254 @@ window.Scene3D = (function () {
   const windmillBlades = [];
   const swingSeats = [];
 
+  // ============================================================
+  // 3D GLB 模型預載、快取、等比例縮放與安全降級系統
+  // ============================================================
+  let gltfLoader = null;
+  const glbCache = new Map(); // url -> { status: 'loading'|'ready'|'missing', scene: Group|null, cbs: [] }
+  const PILOT_PRELOAD_MODELS = [
+    'assets/models/buildings/house.glb',
+    'assets/models/characters/fox_adult_p1.glb'
+  ];
+  const BUILDING_MODEL_FILL_RATIO = 0.85; // 建築佔格寬度比例（82%~88%，留出微幅邊距）
+  const FOX_GLB_TARGET_HEIGHT = 0.72;     // 成年狐狸（scale=1.0）場景目標高度
+  let lastGhostTint = null;
+
+  function getGltfLoader() {
+    if (!gltfLoader && typeof THREE !== 'undefined' && typeof THREE.GLTFLoader === 'function') {
+      gltfLoader = new THREE.GLTFLoader();
+    }
+    return gltfLoader;
+  }
+
+  function normalizeGlbMaterials(root) {
+    root.traverse((child) => {
+      if (!child.isMesh) return;
+      child.castShadow = true;
+      child.receiveShadow = true;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        if ('metalness' in mat) mat.metalness = 0;
+        if ('roughness' in mat) {
+          mat.roughness = Math.max(typeof mat.roughness === 'number' ? mat.roughness : 0.9, 0.85);
+        }
+        mat.needsUpdate = true;
+      }
+    });
+  }
+
+  function getCachedGlbScene(url) {
+    const entry = glbCache.get(url);
+    return entry && entry.status === 'ready' ? entry.scene : null;
+  }
+
+  function isGlbMissing(url) {
+    const entry = glbCache.get(url);
+    return !!(entry && entry.status === 'missing');
+  }
+
+  function requestGlbModel(url, onDone) {
+    const loader = getGltfLoader();
+    if (!loader || !url) {
+      if (onDone) onDone(null);
+      return;
+    }
+    const existing = glbCache.get(url);
+    if (existing) {
+      if (existing.status === 'ready') {
+        if (onDone) onDone(existing.scene);
+      } else if (existing.status === 'missing') {
+        if (onDone) onDone(null);
+      } else if (onDone) {
+        existing.cbs.push(onDone);
+      }
+      return;
+    }
+
+    const entry = { status: 'loading', scene: null, cbs: onDone ? [onDone] : [] };
+    glbCache.set(url, entry);
+
+    loader.load(
+      url,
+      (gltf) => {
+        const modelRoot = gltf && gltf.scene ? gltf.scene : null;
+        if (!modelRoot) {
+          entry.status = 'missing';
+          const cbs = entry.cbs.splice(0);
+          for (const cb of cbs) cb(null);
+          return;
+        }
+        normalizeGlbMaterials(modelRoot);
+        entry.status = 'ready';
+        entry.scene = modelRoot;
+        const cbs = entry.cbs.splice(0);
+        for (const cb of cbs) cb(modelRoot);
+      },
+      undefined,
+      () => {
+        // 404 或尚未產出的模型：靜默標記為不可用，維持程式積木降級，不報錯
+        entry.status = 'missing';
+        entry.scene = null;
+        const cbs = entry.cbs.splice(0);
+        for (const cb of cbs) cb(null);
+      }
+    );
+  }
+
+  function requestFirstAvailableGlb(urls, onDone) {
+    let idx = 0;
+    function next() {
+      while (idx < urls.length && isGlbMissing(urls[idx])) {
+        idx++;
+      }
+      if (idx >= urls.length) {
+        if (onDone) onDone(null, null);
+        return;
+      }
+      const url = urls[idx++];
+      const cached = getCachedGlbScene(url);
+      if (cached) {
+        if (onDone) onDone(cached, url);
+        return;
+      }
+      requestGlbModel(url, (loaded) => {
+        if (loaded) {
+          if (onDone) onDone(loaded, url);
+        } else {
+          next();
+        }
+      });
+    }
+    next();
+  }
+
+  function preloadPilotGlbModels() {
+    for (const url of PILOT_PRELOAD_MODELS) {
+      requestGlbModel(url);
+    }
+  }
+
+  function getBuildingGlbUrl(type) {
+    return `assets/models/buildings/${type}.glb`;
+  }
+
+  function getFoxTeamKey(fox) {
+    if (fox && (fox.team === 'p2' || fox.team === 2 || fox.owner === 2)) return 'p2';
+    return 'p1';
+  }
+
+  function getFoxModelCandidates(fox) {
+    const team = getFoxTeamKey(fox);
+    const stage = (fox && fox.stage) || 'adult';
+    const list = [];
+    const pushUnique = (u) => {
+      if (!list.includes(u)) list.push(u);
+    };
+    pushUnique(`assets/models/characters/fox_${stage}_${team}.glb`);
+    pushUnique(`assets/models/characters/fox_adult_${team}.glb`);
+    pushUnique('assets/models/characters/fox_adult_p1.glb');
+    return list;
+  }
+
+  function buildNormalizedBuildingGlb(templateScene, type, level, extra) {
+    const wrapper = new THREE.Group();
+    const clone = templateScene.clone(true);
+    const def = window.GAME_CONFIG.BUILDINGS[type];
+    const bw = (def && def.scalableArea)
+      ? ((extra && extra.areaSize) || 1)
+      : ((def && (def.footprintW || def.w)) || 1);
+    const bh = (def && def.scalableArea)
+      ? ((extra && extra.areaSize) || 1)
+      : ((def && (def.footprintH || def.h)) || 1);
+
+    clone.updateMatrixWorld(true);
+    const rawBox = new THREE.Box3().setFromObject(clone);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+
+    const fillRatio = type === 'warehouse'
+      ? Math.min(0.92, BUILDING_MODEL_FILL_RATIO + ((level || 1) - 1) * 0.04)
+      : BUILDING_MODEL_FILL_RATIO;
+    const targetW = bw * fillRatio;
+    const targetD = bh * fillRatio;
+
+    const scaleX = rawSize.x > 1e-4 ? targetW / rawSize.x : 1;
+    const scaleZ = rawSize.z > 1e-4 ? targetD / rawSize.z : 1;
+    const uniformScale = Math.min(scaleX, scaleZ);
+    clone.scale.multiplyScalar(uniformScale);
+
+    clone.updateMatrixWorld(true);
+    const scaledBox = new THREE.Box3().setFromObject(clone);
+    const scaledCenter = new THREE.Vector3();
+    scaledBox.getCenter(scaledCenter);
+
+    // 水平置中於 (0, 0)，底部精準貼地 y = 0
+    clone.position.x -= scaledCenter.x;
+    clone.position.z -= scaledCenter.z;
+    clone.position.y -= scaledBox.min.y;
+
+    wrapper.add(clone);
+    wrapper.userData.isGlbModel = true;
+    return wrapper;
+  }
+
+  function buildNormalizedFoxGlb(templateScene) {
+    const wrapper = new THREE.Group();
+    const clone = templateScene.clone(true);
+    clone.updateMatrixWorld(true);
+    const rawBox = new THREE.Box3().setFromObject(clone);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+
+    const uniformScale = rawSize.y > 1e-4 ? FOX_GLB_TARGET_HEIGHT / rawSize.y : 1;
+    clone.scale.multiplyScalar(uniformScale);
+
+    clone.updateMatrixWorld(true);
+    const scaledBox = new THREE.Box3().setFromObject(clone);
+    const scaledCenter = new THREE.Vector3();
+    scaledBox.getCenter(scaledCenter);
+
+    clone.position.x -= scaledCenter.x;
+    clone.position.z -= scaledCenter.z;
+    clone.position.y -= scaledBox.min.y;
+
+    wrapper.add(clone);
+    wrapper.userData.isGlbModel = true;
+    return wrapper;
+  }
+
+  function applyGhostMaterial(root, opacity) {
+    root.traverse((c) => {
+      if (!c.isMesh || !c.material || (c.userData && c.userData.isGhostArrow)) return;
+      if (Array.isArray(c.material)) {
+        c.material = c.material.map((m) => {
+          const cloned = m.clone();
+          cloned.transparent = true;
+          cloned.opacity = opacity;
+          return cloned;
+        });
+      } else {
+        c.material = c.material.clone();
+        c.material.transparent = true;
+        c.material.opacity = opacity;
+      }
+    });
+  }
+
+  function applyGhostTint(root, tintHex) {
+    root.traverse((c) => {
+      if (!c.isMesh || !c.material || (c.userData && c.userData.isGhostArrow)) return;
+      const mats = Array.isArray(c.material) ? c.material : [c.material];
+      for (const m of mats) {
+        if (m && m.emissive) {
+          m.emissive.setHex(tintHex);
+          m.emissiveIntensity = 0.4;
+        }
+      }
+    });
+  }
+
   const camState = {
     yaw: Math.PI * 0.25,
     pitch: 0.72,
@@ -133,6 +381,7 @@ window.Scene3D = (function () {
 
     createSeasonalParticles();
     createSkyCelestials();
+    preloadPilotGlbModels();
     bindInputEvents(renderer.domElement);
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', () => {
@@ -1351,27 +1600,64 @@ window.Scene3D = (function () {
     }
   }
 
+  function tagBuildingMeshUserData(root, buildingId) {
+    root.traverse((child) => {
+      if (child.isMesh) {
+        child.userData = { kind: 'building', buildingId };
+      }
+    });
+    root.userData = { kind: 'building', buildingId };
+  }
+
   function addOrUpdateBuildingMesh(b) {
     cleanupBuildingAnimations(b.id);
     const existing = buildingMeshes.get(b.id);
     if (existing) buildingGroup.remove(existing);
 
-    const mesh =
-      b.status === 'building' || b.status === 'demolishing'
-        ? createConstructionVisual(b.status, b.progress || 0, b)
+    const isUnderConstruction = b.status === 'building' || b.status === 'demolishing';
+    const glbUrl = !isUnderConstruction ? getBuildingGlbUrl(b.type) : null;
+    const cachedGlb = glbUrl ? getCachedGlbScene(glbUrl) : null;
+
+    const mesh = isUnderConstruction
+      ? createConstructionVisual(b.status, b.progress || 0, b)
+      : cachedGlb
+        ? buildNormalizedBuildingGlb(cachedGlb, b.type, b.level || 1, b)
         : createBuildingVisual(b.type, b.level || 1, b);
 
     const yBase = b.type === 'bridge' ? 0.02 : b.height;
     mesh.position.set(b.wx, yBase, b.wz);
     mesh.rotation.y = (((b.rotation || 0) % 4 + 4) % 4) * (Math.PI / 2);
-    mesh.traverse((child) => {
-      if (child.isMesh) {
-        child.userData = { kind: 'building', buildingId: b.id };
-      }
-    });
-    mesh.userData = { kind: 'building', buildingId: b.id };
+    tagBuildingMeshUserData(mesh, b.id);
     buildingGroup.add(mesh);
     buildingMeshes.set(b.id, mesh);
+
+    // 若尚未載好 .glb 且非已知缺檔，背景非同步載入完成後無縫替換
+    if (!isUnderConstruction && !cachedGlb && glbUrl && !isGlbMissing(glbUrl)) {
+      const buildingSnapshot = {
+        id: b.id,
+        type: b.type,
+        level: b.level || 1,
+        areaSize: b.areaSize
+      };
+      requestGlbModel(glbUrl, (loadedScene) => {
+        if (!loadedScene) return;
+        const current = buildingMeshes.get(buildingSnapshot.id);
+        if (current !== mesh) return; // 已被拆除、更新或進入施工狀態
+        const glbMesh = buildNormalizedBuildingGlb(
+          loadedScene,
+          buildingSnapshot.type,
+          buildingSnapshot.level,
+          buildingSnapshot
+        );
+        glbMesh.position.copy(current.position);
+        glbMesh.rotation.copy(current.rotation);
+        tagBuildingMeshUserData(glbMesh, buildingSnapshot.id);
+        cleanupBuildingAnimations(buildingSnapshot.id);
+        buildingGroup.remove(current);
+        buildingGroup.add(glbMesh);
+        buildingMeshes.set(buildingSnapshot.id, glbMesh);
+      });
+    }
   }
 
   function removeBuildingMesh(id) {
@@ -1471,10 +1757,10 @@ window.Scene3D = (function () {
     }
   }
 
-  function createFoxMesh(fox) {
+  function createProceduralFoxVisual(fox) {
     const grp = new THREE.Group();
     const isElder = fox.stage === 'elder';
-    const isP2 = fox.owner === 2;
+    const isP2 = getFoxTeamKey(fox) === 'p2';
     const baseFurColor = isP2 ? (isElder ? 0xa9c4d9 : 0x4b9ce2) : (isElder ? 0xd8a882 : 0xe86e2c);
     const furMat = new THREE.MeshStandardMaterial({ color: baseFurColor, roughness: 0.78, flatShading: true });
     const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff6e8, roughness: 0.82, flatShading: true });
@@ -1540,6 +1826,49 @@ window.Scene3D = (function () {
       grp.add(leg);
     }
 
+    return { group: grp, furMat };
+  }
+
+  function applyFoxGlbToGroup(grp, fox) {
+    const visualRoot = grp.getObjectByName('foxVisualRoot');
+    if (!visualRoot) return;
+    const candidates = getFoxModelCandidates(fox);
+    const expectedStage = fox.stage;
+    const expectedTeam = getFoxTeamKey(fox);
+
+    const mountGlb = (templateScene, loadedUrl) => {
+      if (!templateScene) return;
+      if (foxMeshes.get(fox.id) !== grp) return;
+      if (grp.userData.stage !== expectedStage || getFoxTeamKey(grp.userData) !== expectedTeam) return;
+      if (grp.userData.glbUrl === loadedUrl) return;
+
+      while (visualRoot.children.length) visualRoot.remove(visualRoot.children[0]);
+      const glbModel = buildNormalizedFoxGlb(templateScene);
+      glbModel.traverse((c) => {
+        if (c.isMesh) c.userData = { kind: 'fox', foxId: fox.id };
+      });
+      visualRoot.add(glbModel);
+      grp.userData.glbUrl = loadedUrl;
+      grp.userData.badgeBaseY = FOX_GLB_TARGET_HEIGHT + 0.16;
+
+      const carryBox = grp.getObjectByName('carryBox');
+      if (carryBox) carryBox.position.y = FOX_GLB_TARGET_HEIGHT + 0.06;
+      const sickBadge = grp.getObjectByName('sickBadge');
+      if (sickBadge) sickBadge.position.y = grp.userData.badgeBaseY;
+    };
+
+    requestFirstAvailableGlb(candidates, mountGlb);
+  }
+
+  function createFoxMesh(fox) {
+    const grp = new THREE.Group();
+    const visualRoot = new THREE.Group();
+    visualRoot.name = 'foxVisualRoot';
+    grp.add(visualRoot);
+
+    const proc = createProceduralFoxVisual(fox);
+    visualRoot.add(proc.group);
+
     const carryBox = new THREE.Mesh(
       new THREE.BoxGeometry(0.15, 0.15, 0.15),
       new THREE.MeshStandardMaterial({ color: 0xd9a15b, roughness: 0.7 })
@@ -1562,13 +1891,25 @@ window.Scene3D = (function () {
     grp.traverse((c) => {
       if (c.isMesh) c.userData = { kind: 'fox', foxId: fox.id };
     });
-    grp.userData = { kind: 'fox', foxId: fox.id, stage: fox.stage, owner: fox.owner || 1, furMat };
+    grp.userData = {
+      kind: 'fox',
+      foxId: fox.id,
+      stage: fox.stage,
+      owner: fox.owner || 1,
+      team: fox.team,
+      furMat: proc.furMat,
+      glbUrl: null,
+      badgeBaseY: 0.78
+    };
 
     const stageCfg = window.GAME_CONFIG.LIFE_STAGES[fox.stage];
     grp.scale.setScalar(stageCfg.scale);
     grp.position.set(fox.x, fox.y || 0.55, fox.z);
     foxGroup.add(grp);
     foxMeshes.set(fox.id, grp);
+
+    // 若對應狐狸 .glb 已快取會立刻替換；尚未載好則背景載入後無縫替換
+    applyFoxGlbToGroup(grp, fox);
   }
 
   function syncFoxes(foxes) {
@@ -1591,10 +1932,13 @@ window.Scene3D = (function () {
         mesh.userData.stage = fox.stage;
         const sc = window.GAME_CONFIG.LIFE_STAGES[fox.stage].scale;
         mesh.scale.setScalar(sc);
-        const isP2 = fox.owner === 2;
-        mesh.userData.furMat.color.setHex(
-          isP2 ? (fox.stage === 'elder' ? 0xa9c4d9 : 0x4b9ce2) : (fox.stage === 'elder' ? 0xd8a882 : 0xe86e2c)
-        );
+        const isP2 = getFoxTeamKey(fox) === 'p2';
+        if (mesh.userData.furMat) {
+          mesh.userData.furMat.color.setHex(
+            isP2 ? (fox.stage === 'elder' ? 0xa9c4d9 : 0x4b9ce2) : (fox.stage === 'elder' ? 0xd8a882 : 0xe86e2c)
+          );
+        }
+        applyFoxGlbToGroup(mesh, fox);
       }
 
       const bounce = fox.isMoving ? Math.abs(Math.sin(clockTime * 11 + fox.id)) * 0.12 : 0;
@@ -1612,7 +1956,8 @@ window.Scene3D = (function () {
       const sickBadge = mesh.getObjectByName('sickBadge');
       if (sickBadge) {
         sickBadge.visible = !!fox.isSick;
-        if (fox.isSick) sickBadge.position.y = 0.78 + Math.sin(clockTime * 6 + fox.id) * 0.06;
+        const badgeBaseY = mesh.userData.badgeBaseY || 0.78;
+        if (fox.isSick) sickBadge.position.y = badgeBaseY + Math.sin(clockTime * 6 + fox.id) * 0.06;
       }
     }
   }
@@ -1854,6 +2199,7 @@ window.Scene3D = (function () {
       scene.remove(ghostMesh);
       ghostMesh = null;
     }
+    lastGhostTint = null;
     cancelDragBuild(true);
     ghostBuildingType = buildingType || null;
     ghostAreaSize = areaSize || 1;
@@ -1863,14 +2209,19 @@ window.Scene3D = (function () {
     if (!buildingType) return;
 
     refreshBuildGridColors(buildingType);
-    ghostMesh = createBuildingVisual(buildingType, 1, { areaSize: ghostAreaSize, isGhost: true });
-    ghostMesh.traverse((c) => {
-      if (c.isMesh) {
-        c.material = c.material.clone();
-        c.material.transparent = true;
-        c.material.opacity = 0.68;
-      }
-    });
+    const ghostRoot = new THREE.Group();
+    const ghostBody = new THREE.Group();
+    ghostBody.name = 'ghostBody';
+    ghostRoot.add(ghostBody);
+
+    const glbUrl = getBuildingGlbUrl(buildingType);
+    const cachedGlb = getCachedGlbScene(glbUrl);
+    const initialVisual = cachedGlb
+      ? buildNormalizedBuildingGlb(cachedGlb, buildingType, 1, { areaSize: ghostAreaSize, isGhost: true })
+      : createBuildingVisual(buildingType, 1, { areaSize: ghostAreaSize, isGhost: true });
+    applyGhostMaterial(initialVisual, 0.68);
+    ghostBody.add(initialVisual);
+
     // 正面方向指示箭頭（讓玩家旋轉時一眼看清設施朝向）
     const def = window.GAME_CONFIG.BUILDINGS[buildingType];
     const baseD = (def && def.scalableArea) ? ghostAreaSize : ((def && def.footprintH) || 1);
@@ -1878,11 +2229,26 @@ window.Scene3D = (function () {
     const arrowCone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 4), arrowMat);
     arrowCone.rotation.x = Math.PI / 2;
     arrowCone.position.set(0, 0.16, baseD * 0.5 + 0.24);
-    ghostMesh.add(arrowCone);
+    arrowCone.userData.isGhostArrow = true;
+    ghostRoot.add(arrowCone);
 
+    ghostMesh = ghostRoot;
     ghostMesh.rotation.y = ghostRotation * (Math.PI / 2);
     ghostMesh.visible = false;
     scene.add(ghostMesh);
+
+    if (!cachedGlb && !isGlbMissing(glbUrl)) {
+      const targetType = buildingType;
+      const targetArea = ghostAreaSize;
+      requestGlbModel(glbUrl, (loadedScene) => {
+        if (!loadedScene || ghostMesh !== ghostRoot || ghostBuildingType !== targetType) return;
+        while (ghostBody.children.length) ghostBody.remove(ghostBody.children[0]);
+        const glbVisual = buildNormalizedBuildingGlb(loadedScene, targetType, 1, { areaSize: targetArea, isGhost: true });
+        applyGhostMaterial(glbVisual, 0.68);
+        if (lastGhostTint !== null) applyGhostTint(glbVisual, lastGhostTint);
+        ghostBody.add(glbVisual);
+      });
+    }
   }
 
   function updatePlacementGhost(tile, isValid, rotation) {
@@ -1914,12 +2280,8 @@ window.Scene3D = (function () {
     ghostMesh.position.set(gx, gh + 0.02, gz);
     ghostMesh.rotation.y = ghostRotation * (Math.PI / 2);
     const tint = isValid ? 0x62d96b : 0xf0544f;
-    ghostMesh.traverse((c) => {
-      if (c.isMesh && c.material && c.material.emissive) {
-        c.material.emissive.setHex(tint);
-        c.material.emissiveIntensity = 0.4;
-      }
-    });
+    lastGhostTint = tint;
+    applyGhostTint(ghostMesh, tint);
 
     if (def && def.gatherRadius) {
       showRangeIndicator(gx, gz, gh, def.gatherRadius, isValid ? (def.gatherColor || 0x3b9eff) : 0xf0544f);
@@ -1970,6 +2332,19 @@ window.Scene3D = (function () {
       : 34;
     camState.target.set(0, 0.5, 0);
     updateCameraTransform();
+  }
+
+  function focusOn(x, z) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+    camState.target.set(x, 0.5, z);
+    updateCameraTransform();
+  }
+
+  function setPowerSaver(enabled) {
+    if (!renderer) return;
+    renderer.setPixelRatio(enabled ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = !enabled;
+    if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
   }
 
   function pickTerrainTile(clientX, clientY) {
@@ -2297,6 +2672,9 @@ window.Scene3D = (function () {
     zoomCamera,
     panCamera,
     resetCamera,
+    focusOn,
+    setPowerSaver,
+    preloadModel: requestGlbModel,
     render
   };
 })();

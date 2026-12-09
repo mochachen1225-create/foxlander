@@ -12,13 +12,13 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Foxylinders" />
   <title>Foxylinders｜狐狸孤島求生</title>
-  <link rel="manifest" href="manifest.json?v=1.8.1" />
-  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=1.8.1" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1.8.1" />
-  <link rel="stylesheet" href="style.css?v=1.8.1" />
+  <link rel="manifest" href="manifest.json?v=1.9.0" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=1.9.0" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1.9.0" />
+  <link rel="stylesheet" href="style.css?v=1.9.0" />
   <script>
     (function () {
-      var APP_VER = '1.8.1';
+      var APP_VER = '1.9.0';
       try {
         var prev = localStorage.getItem('foxylinders_app_version');
         if (prev !== APP_VER) {
@@ -51,7 +51,7 @@
   <!-- 開局主選單 -->
   <div id="start-screen" class="overlay-screen">
     <div class="start-card">
-      <div class="brand-badge">🦊 3D 四季孤島求生模擬 · v1.8.1</div>
+      <div class="brand-badge">🦊 3D 四季孤島求生模擬 · v1.9.0</div>
       <h1 class="game-title">Foxylinders</h1>
       <p class="game-subtitle">從零建築荒島起步！設採集範圍、架橋過河、蓋屋建醫院，撐過春夏秋冬！</p>
 
@@ -213,6 +213,7 @@
           <button type="button" class="speed-btn" data-speed="16" title="16倍速">x16</button>
         </div>
         <button id="btn-open-ach" class="icon-btn" type="button" title="成就">🏆</button>
+        <button id="btn-open-settings" class="icon-btn" type="button" title="設定（音量、訊息顯示與資訊）">⚙️</button>
         <button id="btn-save" class="icon-btn" type="button" title="存檔">💾</button>
         <button id="btn-menu" class="icon-btn" type="button" title="主選單">☰</button>
       </div>
@@ -333,15 +334,95 @@
     </div>
   </div>
 
+  <!-- 遊戲設定彈窗 -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card settings-card">
+      <div class="panel-header">
+        <h3>⚙️ 遊戲設定與資訊</h3>
+        <button class="close-x" data-close-modal="settings-modal" type="button">✕</button>
+      </div>
+      <div class="settings-body">
+        <section class="settings-section">
+          <h4>🔊 音量與音效</h4>
+          <div class="setting-row">
+            <label for="set-muted">全部靜音</label>
+            <input id="set-muted" class="setting-checkbox" type="checkbox" />
+          </div>
+          <div class="setting-row">
+            <label for="set-master-vol">主音量 <span id="val-master-vol" class="setting-val">70%</span></label>
+            <input id="set-master-vol" class="setting-slider" type="range" min="0" max="100" step="1" value="70" />
+          </div>
+          <div class="setting-row">
+            <label for="set-bgm-vol">背景音樂與海風 <span id="val-bgm-vol" class="setting-val">35%</span></label>
+            <input id="set-bgm-vol" class="setting-slider" type="range" min="0" max="100" step="1" value="35" />
+          </div>
+          <div class="setting-row">
+            <label for="set-sfx-vol">介面與建造音效 <span id="val-sfx-vol" class="setting-val">65%</span></label>
+            <input id="set-sfx-vol" class="setting-slider" type="range" min="0" max="100" step="1" value="65" />
+          </div>
+          <div class="setting-inline-actions">
+            <button id="btn-test-sfx" class="btn-secondary btn-mini" type="button">🔔 測試音效</button>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h4>💬 訊息與介面顯示</h4>
+          <div class="setting-row">
+            <label for="set-show-logs">顯示事件訊息（左上角）</label>
+            <input id="set-show-logs" class="setting-checkbox" type="checkbox" checked />
+          </div>
+          <div class="setting-row">
+            <label for="set-log-count">同時顯示訊息上限</label>
+            <select id="set-log-count" class="setting-select">
+              <option value="3">精簡（最多 3 則）</option>
+              <option value="5" selected>標準（最多 5 則）</option>
+              <option value="8">完整（最多 8 則）</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <label for="set-log-autofade">事件訊息自動淡出（12 秒）</label>
+            <input id="set-log-autofade" class="setting-checkbox" type="checkbox" checked />
+          </div>
+          <div class="setting-row">
+            <label for="set-show-cam">顯示右下角視角方向鍵</label>
+            <input id="set-show-cam" class="setting-checkbox" type="checkbox" checked />
+          </div>
+          <div class="setting-row">
+            <label for="set-power-saver">省電模式（降低陰影與解析度，手機更順暢）</label>
+            <input id="set-power-saver" class="setting-checkbox" type="checkbox" />
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h4>ℹ️ 本局資訊與操作說明</h4>
+          <div id="settings-game-info" class="settings-info-box">版本：v1.9.0</div>
+          <div class="settings-hotkeys">
+            <span><strong>Space</strong> 暫停／繼續</span>
+            <span><strong>1～5</strong> 切換倍速</span>
+            <span><strong>WASD／方向鍵</strong> 移動鏡頭</span>
+            <span><strong>Q / E</strong> 旋轉鏡頭</span>
+            <span><strong>R</strong> 旋轉建築</span>
+            <span><strong>Esc</strong> 取消／關閉視窗</span>
+          </div>
+          <div class="setting-inline-actions" style="margin-top:10px;">
+            <button id="btn-clear-logs" class="btn-secondary btn-mini" type="button">🧹 清除畫面訊息</button>
+            <button id="btn-reset-settings" class="btn-secondary btn-mini" type="button">↺ 恢復預設設定</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <!-- 浮動 Toast 提示 -->
   <div id="toast-container"></div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="js/config.js?v=1.8.1"></script>
-  <script src="js/island.js?v=1.8.1"></script>
-  <script src="js/scene3d.js?v=1.8.1"></script>
-  <script src="js/sim.js?v=1.8.1"></script>
-  <script src="js/net.js?v=1.8.1"></script>
-  <script src="js/main.js?v=1.8.1"></script>
+  <script src="js/config.js?v=1.9.0"></script>
+  <script src="js/audio.js?v=1.9.0"></script>
+  <script src="js/island.js?v=1.9.0"></script>
+  <script src="js/scene3d.js?v=1.9.0"></script>
+  <script src="js/sim.js?v=1.9.0"></script>
+  <script src="js/net.js?v=1.9.0"></script>
+  <script src="js/main.js?v=1.9.0"></script>
 </body>
 </html>

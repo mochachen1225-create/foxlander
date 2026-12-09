@@ -139,6 +139,8 @@
     buildDockUI();
     bindStartMenu();
     bindHudControls();
+    initSettings();
+    initHudLayoutObserver();
 
     if (window.FoxSim.hasSave()) {
       $('btn-continue-save').classList.remove('hidden');
@@ -371,9 +373,29 @@
     closeAllOverlays();
     $('start-screen').classList.add('hidden');
     $('game-hud').classList.remove('hidden');
-    // 重置速度按鈕為 x1
-    document.querySelectorAll('.speed-btn').forEach((b) => b.classList.toggle('active', b.dataset.speed === '1'));
+    const curSp = window.FoxSim.getState() ? window.FoxSim.getState().speed : 1;
+    syncSpeedButtons(curSp);
     updateHud();
+    requestAnimationFrame(updateHudLayout);
+  }
+
+  function syncSpeedButtons(sp) {
+    document.querySelectorAll('.speed-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.speed) === Number(sp));
+    });
+  }
+
+  // 已就緒的 2D 建築選單圖示清單（避免未產出的圖示在開發者工具噴 404；
+  // 之後 20 張圖示全部放入 assets/icons/<id>.png 時，直接改成 'all' 即可全自動啟用）
+  const AVAILABLE_BUILDING_ICONS = new Set(['house']);
+
+  function hasBuildingCustomIcon(id) {
+    const cfgOverride = window.GAME_CONFIG && window.GAME_CONFIG.AVAILABLE_BUILDING_ICONS;
+    const source = cfgOverride || AVAILABLE_BUILDING_ICONS;
+    if (source === 'all') return true;
+    if (Array.isArray(source)) return source.includes(id);
+    if (source instanceof Set) return source.has(id);
+    return false;
   }
 
   function buildDockUI() {
@@ -395,10 +417,31 @@
           ? ` (${def.footprintW || 1}×${def.footprintH || 1})`
           : '';
       btn.innerHTML = `
-        <div class="b-icon">${def.icon}</div>
+        <div class="b-icon"><span class="b-icon-emoji">${def.icon}</span></div>
         <div class="b-name">${def.name}${sizeBadge}</div>
         <div class="b-cost">${costStr}</div>
       `;
+
+      if (hasBuildingCustomIcon(def.id)) {
+        const iconWrap = btn.querySelector('.b-icon');
+        const emojiEl = iconWrap.querySelector('.b-icon-emoji');
+        const img = document.createElement('img');
+        img.className = 'b-icon-img';
+        img.alt = def.name;
+        img.decoding = 'async';
+        img.style.display = 'none';
+        img.onload = () => {
+          img.style.display = 'block';
+          if (emojiEl) emojiEl.classList.add('hidden');
+        };
+        img.onerror = () => {
+          img.remove();
+          if (emojiEl) emojiEl.classList.remove('hidden');
+        };
+        img.src = `assets/icons/${def.id}.png`;
+        iconWrap.appendChild(img);
+      }
+
       btn.addEventListener('click', () => toggleBuildMode(def.id));
       dock.appendChild(btn);
     }
@@ -1425,8 +1468,8 @@
     document.querySelectorAll('.speed-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const sp = Number(btn.dataset.speed);
-        document.querySelectorAll('.speed-btn').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
+        syncSpeedButtons(sp);
+        if (window.FoxAudio) window.FoxAudio.playSfx('click');
         dispatchAction({ kind: 'setSpeed', speed: sp }, () => window.FoxSim.setSpeed(sp));
       });
     });
@@ -1437,10 +1480,12 @@
         return;
       }
       window.FoxSim.saveGame();
+      if (window.FoxAudio) window.FoxAudio.playSfx('save');
       $('btn-continue-save').classList.remove('hidden');
     });
 
     $('btn-menu').addEventListener('click', () => {
+      if (window.FoxAudio) window.FoxAudio.playSfx('click');
       if (window.FoxNet && window.FoxNet.isOnline()) {
         window.FoxNet.leaveRoom(false);
         syncNetHudBar();
@@ -1454,6 +1499,8 @@
 
     $('btn-open-foxes').addEventListener('click', openFoxModal);
     $('btn-open-ach').addEventListener('click', openAchModal);
+    const openSettingsBtn = $('btn-open-settings');
+    if (openSettingsBtn) openSettingsBtn.addEventListener('click', openSettingsModal);
 
     const achFilterRow = $('ach-filter-row');
     if (achFilterRow) {
@@ -1469,6 +1516,14 @@
 
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => $(btn.dataset.closeModal).classList.add('hidden'));
+    });
+
+    // 點擊彈窗外部深色背景也可關閉（結局彈窗除外）
+    document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+      if (backdrop.id === 'end-modal') return;
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) backdrop.classList.add('hidden');
+      });
     });
 
     $('btn-end-continue').addEventListener('click', () => {
@@ -1493,9 +1548,42 @@
     $('cam-reset').addEventListener('click', () => window.Scene3D.resetCamera());
 
     window.addEventListener('keydown', (e) => {
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
       if (e.key === 'Escape') {
-        cancelBuildMode();
+        const openModal = document.querySelector('.modal-backdrop:not(.hidden):not(#end-modal)');
+        if (openModal) {
+          openModal.classList.add('hidden');
+          return;
+        }
+        if (activeBuildType || rezoneBuildingId) {
+          cancelBuildMode();
+          return;
+        }
+        if (!$('inspector-panel').classList.contains('hidden')) {
+          closeInspector();
+          return;
+        }
+        return;
+      }
+      // Space 空白鍵快速暫停／恢復遊戲
+      if (e.code === 'Space' && window.FoxSim.getState() && $('start-screen').classList.contains('hidden')) {
+        e.preventDefault();
+        const stCur = window.FoxSim.getState();
+        const nextSp = stCur.speed === 0 ? (lastNonZeroSpeed || 1) : 0;
+        if (stCur.speed > 0) lastNonZeroSpeed = stCur.speed;
+        syncSpeedButtons(nextSp);
+        if (window.FoxAudio) window.FoxAudio.playSfx('click');
+        dispatchAction({ kind: 'setSpeed', speed: nextSp }, () => window.FoxSim.setSpeed(nextSp));
+        return;
+      }
+      // 數字鍵 1~5 快速切換 x1 / x2 / x4 / x8 / x16 倍速
+      const speedKeyMap = { Digit1: 1, Digit2: 2, Digit3: 4, Digit4: 8, Digit5: 16 };
+      if (speedKeyMap[e.code] && window.FoxSim.getState() && $('start-screen').classList.contains('hidden')) {
+        const nextSp = speedKeyMap[e.code];
+        lastNonZeroSpeed = nextSp;
+        syncSpeedButtons(nextSp);
+        if (window.FoxAudio) window.FoxAudio.playSfx('click');
+        dispatchAction({ kind: 'setSpeed', speed: nextSp }, () => window.FoxSim.setSpeed(nextSp));
         return;
       }
       if ((e.key === 'r' || e.key === 'R') && activeBuildType) {
@@ -1541,7 +1629,7 @@
           : '<span class="status-tag outdoor">⛺ 露宿</span>';
         const sickTag = f.isSick ? '<span class="status-tag sick">🤒 生病</span>' : '';
         return `
-          <div class="fox-card">
+          <div class="fox-card clickable" data-fox-id="${f.id}" title="點擊定位這隻狐狸">
             <div class="fox-card-head">
               <span>${pTag}🦊 ${f.name} ${f.gender === 'M' ? '♂' : '♀'}</span>
               <span>${stg.label}・${f.age}天</span>
@@ -1556,6 +1644,18 @@
         `;
       })
       .join('');
+    body.querySelectorAll('.fox-card[data-fox-id]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const fid = Number(card.dataset.foxId);
+        const targetFox = st.foxes.find((x) => x.id === fid);
+        if (!targetFox) return;
+        $('fox-modal').classList.add('hidden');
+        if (window.Scene3D && window.Scene3D.focusOn) {
+          window.Scene3D.focusOn(targetFox.x, targetFox.z);
+        }
+        handleEntityClick({ entityType: 'fox', id: fid });
+      });
+    });
     $('fox-modal').classList.remove('hidden');
   }
 
@@ -1635,13 +1735,231 @@
     $('end-modal').classList.remove('hidden');
   }
 
+  // ==================== 遊戲設定與動態 HUD 防重疊 ====================
+  const SETTINGS_STORAGE_KEY = 'foxylinders_settings_v1';
+  const DEFAULT_SETTINGS = {
+    muted: false,
+    masterVol: 70,
+    bgmVol: 35,
+    sfxVol: 65,
+    showLogs: true,
+    logCount: 5,
+    logAutoFade: true,
+    showCamControls: true,
+    powerSaver: false
+  };
+  let userSettings = { ...DEFAULT_SETTINGS };
+  let lastNonZeroSpeed = 1;
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        userSettings = { ...DEFAULT_SETTINGS, ...parsed };
+      }
+    } catch (e) {}
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(userSettings));
+    } catch (e) {}
+  }
+
+  function applySettings() {
+    if (window.FoxAudio) {
+      window.FoxAudio.configure({
+        muted: !!userSettings.muted,
+        master: (Number(userSettings.masterVol) || 0) / 100,
+        bgm: (Number(userSettings.bgmVol) || 0) / 100,
+        sfx: (Number(userSettings.sfxVol) || 0) / 100
+      });
+    }
+    const logEl = $('event-log');
+    if (logEl) {
+      logEl.classList.toggle('hidden', !userSettings.showLogs);
+      const maxLogs = Math.max(1, Number(userSettings.logCount) || 5);
+      while (logEl.children.length > maxLogs) logEl.removeChild(logEl.firstChild);
+    }
+    const camEl = document.querySelector('.camera-controls');
+    if (camEl) {
+      camEl.classList.toggle('hidden', !userSettings.showCamControls);
+    }
+    if (window.Scene3D && window.Scene3D.setPowerSaver) {
+      window.Scene3D.setPowerSaver(!!userSettings.powerSaver);
+    }
+    syncSettingsUI();
+  }
+
+  function syncSettingsUI() {
+    const setVal = (id, val) => { const el = $(id); if (el) el.value = val; };
+    const setChk = (id, val) => { const el = $(id); if (el) el.checked = !!val; };
+    const setTxt = (id, txt) => { const el = $(id); if (el) el.textContent = txt; };
+    setChk('set-muted', userSettings.muted);
+    setVal('set-master-vol', userSettings.masterVol);
+    setVal('set-bgm-vol', userSettings.bgmVol);
+    setVal('set-sfx-vol', userSettings.sfxVol);
+    setTxt('val-master-vol', `${userSettings.masterVol}%`);
+    setTxt('val-bgm-vol', `${userSettings.bgmVol}%`);
+    setTxt('val-sfx-vol', `${userSettings.sfxVol}%`);
+    setChk('set-show-logs', userSettings.showLogs);
+    setVal('set-log-count', String(userSettings.logCount));
+    setChk('set-log-autofade', userSettings.logAutoFade);
+    setChk('set-show-cam', userSettings.showCamControls);
+    setChk('set-power-saver', userSettings.powerSaver);
+  }
+
+  function openSettingsModal() {
+    if (window.FoxAudio) window.FoxAudio.playSfx('click');
+    syncSettingsUI();
+    const infoBox = $('settings-game-info');
+    if (infoBox) {
+      const st = window.FoxSim.getState();
+      const isl = window.FoxSim.getIsland();
+      if (st && isl) {
+        const season = window.GAME_CONFIG.SEASONS[st.seasonIdx];
+        infoBox.innerHTML = `
+          <div>版本：<strong>v1.9.0</strong>｜地圖：<strong>${isl.shapeIcon || '🏝️'} ${isl.shapeName || '標準島'}</strong>（${isl.gridSize}×${isl.gridSize}）</div>
+          <div>進度：<strong>${season ? season.icon + ' ' + season.name : ''}・第 ${st.day} 天</strong>｜人口 <strong>${st.foxes.length}</strong> 隻｜建築 <strong>${st.buildings.length}</strong> 棟</div>
+        `;
+      } else {
+        infoBox.innerHTML = '<div>版本：<strong>v1.9.0</strong></div>';
+      }
+    }
+    $('settings-modal').classList.remove('hidden');
+  }
+
+  function initSettings() {
+    loadSettings();
+    applySettings();
+
+    const bindRange = (id, key) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('input', () => {
+        userSettings[key] = Number(el.value);
+        saveSettings();
+        applySettings();
+      });
+    };
+    const bindChk = (id, key) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('change', () => {
+        userSettings[key] = !!el.checked;
+        saveSettings();
+        applySettings();
+        if (window.FoxAudio) window.FoxAudio.playSfx('click');
+      });
+    };
+
+    bindChk('set-muted', 'muted');
+    bindRange('set-master-vol', 'masterVol');
+    bindRange('set-bgm-vol', 'bgmVol');
+    bindRange('set-sfx-vol', 'sfxVol');
+    bindChk('set-show-logs', 'showLogs');
+    bindChk('set-log-autofade', 'logAutoFade');
+    bindChk('set-show-cam', 'showCamControls');
+    bindChk('set-power-saver', 'powerSaver');
+
+    const logCountEl = $('set-log-count');
+    if (logCountEl) {
+      logCountEl.addEventListener('change', () => {
+        userSettings.logCount = Number(logCountEl.value) || 5;
+        saveSettings();
+        applySettings();
+      });
+    }
+
+    const testSfxBtn = $('btn-test-sfx');
+    if (testSfxBtn) {
+      testSfxBtn.addEventListener('click', () => {
+        if (window.FoxAudio) {
+          window.FoxAudio.unlock();
+          window.FoxAudio.playSfx('complete');
+        }
+      });
+    }
+
+    const clearLogsBtn = $('btn-clear-logs');
+    if (clearLogsBtn) {
+      clearLogsBtn.addEventListener('click', () => {
+        $('event-log').innerHTML = '';
+        showToast('🧹 已清除畫面上的事件訊息');
+      });
+    }
+
+    const resetBtn = $('btn-reset-settings');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        userSettings = { ...DEFAULT_SETTINGS };
+        saveSettings();
+        applySettings();
+        if (window.FoxAudio) window.FoxAudio.playSfx('click');
+        showToast('↺ 已恢復預設設定');
+      });
+    }
+  }
+
+  function updateHudLayout() {
+    const topBar = document.querySelector('.top-bar');
+    const bottomDock = $('bottom-dock');
+    const root = document.documentElement;
+    if (topBar) {
+      const rect = topBar.getBoundingClientRect();
+      if (rect.height > 0) {
+        root.style.setProperty('--hud-top-offset', `${Math.ceil(rect.bottom + 10)}px`);
+      }
+    }
+    if (bottomDock) {
+      const rect = bottomDock.getBoundingClientRect();
+      if (rect.height > 0) {
+        root.style.setProperty('--hud-bottom-offset', `${Math.ceil(window.innerHeight - rect.top + 12)}px`);
+      } else {
+        root.style.setProperty('--hud-bottom-offset', '72px');
+      }
+    }
+  }
+
+  function initHudLayoutObserver() {
+    window.addEventListener('resize', updateHudLayout, { passive: true });
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(updateHudLayout);
+      const topBar = document.querySelector('.top-bar');
+      const bottomDock = $('bottom-dock');
+      if (topBar) ro.observe(topBar);
+      if (bottomDock) ro.observe(bottomDock);
+    }
+    requestAnimationFrame(updateHudLayout);
+  }
+
   function appendLog(msg, tone) {
+    if (window.FoxAudio) {
+      if (msg.indexOf('施工完成') !== -1) window.FoxAudio.playSfx('complete');
+      else if (msg.indexOf('解鎖成就') !== -1) window.FoxAudio.playSfx('ach');
+      else if (msg.indexOf('開始建造') !== -1) window.FoxAudio.playSfx('build');
+      else if (tone === 'bad' || tone === 'warn') window.FoxAudio.playSfx('warn');
+    }
+    if (!userSettings.showLogs) return;
     const wrap = $('event-log');
+    if (!wrap) return;
     const div = document.createElement('div');
-    div.className = `log-entry ${tone}`;
+    div.className = `log-entry ${tone || ''}`;
     div.textContent = msg;
     wrap.appendChild(div);
-    while (wrap.children.length > 5) wrap.removeChild(wrap.firstChild);
+    const maxLogs = Math.max(1, Number(userSettings.logCount) || 5);
+    while (wrap.children.length > maxLogs) wrap.removeChild(wrap.firstChild);
+
+    if (userSettings.logAutoFade) {
+      setTimeout(() => {
+        if (!div.parentNode) return;
+        div.classList.add('fading');
+        setTimeout(() => {
+          if (div.parentNode) div.remove();
+        }, 480);
+      }, 12000);
+    }
   }
 
   function showToast(msg) {
