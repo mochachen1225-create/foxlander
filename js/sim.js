@@ -488,7 +488,7 @@ window.FoxSim = (function () {
     }
   }
 
-  function getAcceptTileKeys(goalTile, allowAdjacent) {
+  function getAcceptTileKeys(goalTile, allowAdjacent, includeDiagonals) {
     const acceptKey = new Set();
     if (!goalTile) return acceptKey;
     if (isWalkableTile(goalTile)) {
@@ -509,6 +509,16 @@ window.FoxSim = (function () {
         for (const [dx, dz] of dirs) {
           const nb = island.tileMap.get(`${st.gx + dx},${st.gz + dz}`);
           if (nb && isWalkableTile(nb)) acceptKey.add(nb.key);
+        }
+      }
+      // 若上下左右四格全被包圍（或被要求嘗試對角格），允許站到對角相鄰格施工或領物資
+      if (includeDiagonals || acceptKey.size === 0) {
+        const diags = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+        for (const st of sourceTiles) {
+          for (const [dx, dz] of diags) {
+            const nb = island.tileMap.get(`${st.gx + dx},${st.gz + dz}`);
+            if (nb && isWalkableTile(nb)) acceptKey.add(nb.key);
+          }
         }
       }
     }
@@ -545,9 +555,9 @@ window.FoxSim = (function () {
     return visited;
   }
 
-  function findPath(startTile, goalTile, allowAdjacent) {
+  function findPath(startTile, goalTile, allowAdjacent, includeDiagonals) {
     if (!startTile || !goalTile) return null;
-    const acceptKey = getAcceptTileKeys(goalTile, !!allowAdjacent);
+    const acceptKey = getAcceptTileKeys(goalTile, !!allowAdjacent, !!includeDiagonals);
     if (acceptKey.size === 0) return null;
     if (acceptKey.has(startTile.key)) return [{ wx: startTile.wx, wz: startTile.wz }];
 
@@ -574,7 +584,12 @@ window.FoxSim = (function () {
       }
     }
 
-    if (!foundTile) return null;
+    if (!foundTile) {
+      if (allowAdjacent && !includeDiagonals) {
+        return findPath(startTile, goalTile, true, true);
+      }
+      return null;
+    }
 
     const path = [];
     let cur = foundTile;
@@ -590,11 +605,16 @@ window.FoxSim = (function () {
     const stTile = worldToTile(fox.x, fox.z) || findNearestWalkableTile(fox.x, fox.z);
     const gTile = worldToTile(tx, tz);
     if (!stTile || !gTile) return false;
-    const acceptKey = getAcceptTileKeys(gTile, !!allowAdjacent);
-    if (acceptKey.size === 0) return false;
     const reach = getReachableSet(stTile);
+    const acceptKey = getAcceptTileKeys(gTile, !!allowAdjacent, false);
     for (const k of acceptKey) {
       if (reach.has(k)) return true;
+    }
+    if (allowAdjacent) {
+      const diagKey = getAcceptTileKeys(gTile, true, true);
+      for (const k of diagKey) {
+        if (reach.has(k)) return true;
+      }
     }
     return false;
   }
@@ -621,10 +641,23 @@ window.FoxSim = (function () {
       return 'blocked';
     }
 
-    const acceptKey = getAcceptTileKeys(goalTile, !!allowAdjacent);
+    const acceptKey = getAcceptTileKeys(goalTile, !!allowAdjacent, false);
     if (acceptKey.has(startTile.key)) {
-      const centerDist = Math.hypot(startTile.wx - fox.x, startTile.wz - fox.z);
-      if (centerDist < 0.36) {
+      // 已經站在目標格或緊鄰目標的可通行格上即視為到達，避免防重疊排斥把狐狸推離格心造成永遠無法動工或交貨
+      fox.isMoving = false;
+      fox.path = null;
+      return 'arrived';
+    }
+    if (allowAdjacent) {
+      const reach = getReachableSet(startTile);
+      let anyCardinalReachable = false;
+      for (const k of acceptKey) {
+        if (reach.has(k)) {
+          anyCardinalReachable = true;
+          break;
+        }
+      }
+      if (!anyCardinalReachable && getAcceptTileKeys(goalTile, true, true).has(startTile.key)) {
         fox.isMoving = false;
         fox.path = null;
         return 'arrived';
@@ -632,7 +665,9 @@ window.FoxSim = (function () {
     }
 
     const key = `${goalTile.key}|${allowAdjacent ? 1 : 0}`;
-    if (!fox.path || fox.pathKey !== key || fox.pathVer !== pathVersion) {
+    const staleWaypoint =
+      fox.path && fox.path.length > 0 && Math.hypot(fox.path[0].wx - fox.x, fox.path[0].wz - fox.z) > 1.65;
+    if (!fox.path || fox.pathKey !== key || fox.pathVer !== pathVersion || staleWaypoint) {
       const computed = findPath(startTile, goalTile, !!allowAdjacent);
       if (!computed) {
         fox.isMoving = false;
@@ -1069,6 +1104,28 @@ window.FoxSim = (function () {
     return window.GAME_CONFIG.BUILDINGS[b.type].maxWorkers;
   }
 
+  function buildHaulQueueFromSpend(spendInfo) {
+    const haulQueue = [];
+    if (!spendInfo) return haulQueue;
+    const initSum = sumResBucket(spendInfo.fromInitial);
+    const whSum = sumResBucket(spendInfo.fromWarehouse);
+    if (initSum > 0) {
+      const trips = Math.max(1, Math.min(3, Math.ceil(initSum / 14)));
+      const perTrip = Math.max(1, Math.ceil(initSum / trips));
+      for (let i = 0; i < trips; i++) {
+        haulQueue.push({ id: `i_${i}`, source: 'initial', amount: perTrip, claimedBy: null, delivered: false });
+      }
+    }
+    if (whSum > 0) {
+      const trips = Math.max(1, Math.min(3, Math.ceil(whSum / 14)));
+      const perTrip = Math.max(1, Math.ceil(whSum / trips));
+      for (let i = 0; i < trips; i++) {
+        haulQueue.push({ id: `w_${i}`, source: 'warehouse', amount: perTrip, claimedBy: null, delivered: false });
+      }
+    }
+    return haulQueue;
+  }
+
   function placeBuildingInternal(type, tile, isFree, options) {
     const def = window.GAME_CONFIG.BUILDINGS[type];
     const areaSize = def.scalableArea ? (options && options.areaSize) || 1 : 1;
@@ -1087,25 +1144,7 @@ window.FoxSim = (function () {
       spendInfo = spendWithBreakdown(cost, owner);
     }
 
-    const haulQueue = [];
-    if (!isFree) {
-      const initSum = sumResBucket(spendInfo.fromInitial);
-      const whSum = sumResBucket(spendInfo.fromWarehouse);
-      if (initSum > 0) {
-        const trips = Math.max(1, Math.min(3, Math.ceil(initSum / 14)));
-        const perTrip = Math.max(1, Math.ceil(initSum / trips));
-        for (let i = 0; i < trips; i++) {
-          haulQueue.push({ id: `i_${i}`, source: 'initial', amount: perTrip, claimedBy: null, delivered: false });
-        }
-      }
-      if (whSum > 0) {
-        const trips = Math.max(1, Math.min(3, Math.ceil(whSum / 14)));
-        const perTrip = Math.max(1, Math.ceil(whSum / trips));
-        for (let i = 0; i < trips; i++) {
-          haulQueue.push({ id: `w_${i}`, source: 'warehouse', amount: perTrip, claimedBy: null, delivered: false });
-        }
-      }
-    }
+    const haulQueue = isFree ? [] : buildHaulQueueFromSpend(spendInfo);
 
     const footprint = getFootprintTiles(tile, areaSize, rotation, type) || [tile];
     const cx = footprint.reduce((s, t) => s + t.wx, 0) / footprint.length;
@@ -1165,10 +1204,16 @@ window.FoxSim = (function () {
       const autoAssigned = assignWorker(b.id, true);
       const areaLabel = def.scalableArea ? `（${areaSize}×${areaSize}）` : '';
       const pTag = isTwoPlayer() ? `[P${owner}] ` : '';
-      log(
-        `${pTag}🏗️ 開始建造「${def.name}${areaLabel}」${autoAssigned ? '（已自動派 1 隻狐狸動工）' : '（請指派狐狸去施工！）'}`,
-        'good'
-      );
+      const anyReachable = state.foxes.some((f) => (!isTwoPlayer() || f.owner === owner) && canFoxReach(f, b.wx, b.wz, true));
+      if (!anyReachable) {
+        toast('⚠️ 狐狸目前無法走到該工地（可能被河流或障礙阻擋，請先架設木橋！）');
+        log(`${pTag}🏗️ 已放置「${def.name}${areaLabel}」（⚠️ 目前被河流或障礙擋住，架橋後狐狸就會過去施工！）`, 'warn');
+      } else {
+        log(
+          `${pTag}🏗️ 開始建造「${def.name}${areaLabel}」${autoAssigned ? '（已自動派 1 隻狐狸動工）' : '（目前狐狸都在忙，忙完會自動過來施工）'}`,
+          'good'
+        );
+      }
       notifyDirty();
     } else if (!isFree) {
       assignWorker(b.id, true);
@@ -1315,11 +1360,16 @@ window.FoxSim = (function () {
       toast('升級所需物資不足！');
       return false;
     }
-    spend(cost, b.owner);
+    const spendInfo = spendWithBreakdown(cost, b.owner);
+    const haulQueue = buildHaulQueueFromSpend(spendInfo);
     b.level += 1;
     b.status = 'building';
     b.progress = 0;
     b.lastVisualStep = 0;
+    b.haulQueue = haulQueue;
+    b.haulTotal = haulQueue.length;
+    b.haulDelivered = 0;
+    b.materialsReady = haulQueue.length === 0;
     window.Scene3D.addOrUpdateBuildingMesh(b);
     assignWorker(b.id, true);
     log(`⬆️ 「${def.name}」開始升級施工至 Lv.${b.level}！`, 'good');
@@ -1477,6 +1527,16 @@ window.FoxSim = (function () {
     if (current.length >= maxW) return false;
 
     const idle = getIdleWorkableFoxes(isTwoPlayer() ? b.owner : null).sort((a, bFox) => {
+      // 優先選「沒在休息」且「走得到工地」的最近狐狸，避免派到睡覺中或隔河過不去的狐狸
+      const aRest = a.state === 'resting' ? 1 : 0;
+      const bRest = bFox.state === 'resting' ? 1 : 0;
+      if (aRest !== bRest) return aRest - bRest;
+      const aReach = canFoxReach(a, b.wx, b.wz, true) ? 0 : 1;
+      const bReach = canFoxReach(bFox, b.wx, b.wz, true) ? 0 : 1;
+      if (aReach !== bReach) return aReach - bReach;
+      const aDist = Math.hypot(a.x - b.wx, a.z - b.wz);
+      const bDist = Math.hypot(bFox.x - b.wx, bFox.z - b.wz);
+      if (Math.abs(aDist - bDist) > 0.5) return aDist - bDist;
       return window.GAME_CONFIG.LIFE_STAGES[bFox.stage].workRate - window.GAME_CONFIG.LIFE_STAGES[a.stage].workRate;
     });
     if (!idle.length) {
@@ -1484,8 +1544,14 @@ window.FoxSim = (function () {
       return false;
     }
     const chosen = idle[0];
+    if (silent && !canFoxReach(chosen, b.wx, b.wz, true)) return false;
     chosen.jobBuildingId = b.id;
-    chosen.state = 'idle';
+    if (chosen.state !== 'resting') chosen.state = 'idle';
+    chosen.targetResId = null;
+    chosen.plantTileKey = null;
+    chosen.carrying = 0;
+    chosen.carryType = null;
+    chosen.path = null;
     recalcFoxHappiness();
     notifyDirty();
     return true;
@@ -1706,10 +1772,32 @@ window.FoxSim = (function () {
     return null; // 沒有蓋好物資倉庫前不可存放新物資！
   }
 
+  function findNearestReachableTileNear(fox, tx, tz) {
+    const stTile = worldToTile(fox.x, fox.z) || findNearestWalkableTile(fox.x, fox.z);
+    if (!stTile || !island) return null;
+    const reach = getReachableSet(stTile);
+    let best = null;
+    let bestDist = Infinity;
+    for (const key of reach) {
+      const t = island.tileMap.get(key);
+      if (!t || !isWalkableTile(t)) continue;
+      const d = Math.hypot(t.wx - tx, t.wz - tz);
+      if (d < bestDist) {
+        bestDist = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
   function getMaterialSourcePoint(fox, source) {
     if (source === 'initial') {
       const z = getInitialSupplyZone(fox.owner);
-      if (z) return { x: z.wx, z: z.wz, label: '初始物資放置區' };
+      if (z) {
+        if (canFoxReach(fox, z.wx, z.wz, true)) return { x: z.wx, z: z.wz, label: '初始物資放置區' };
+        const nearZ = findNearestReachableTileNear(fox, z.wx, z.wz);
+        if (nearZ) return { x: nearZ.wx, z: nearZ.wz, label: '初始物資放置區旁' };
+      }
     }
     const wh = findNearestBuilding(
       fox.x,
@@ -1719,9 +1807,57 @@ window.FoxSim = (function () {
     );
     if (wh) return { x: wh.wx, z: wh.wz, label: '物資倉庫' };
     const zFallback = getInitialSupplyZone(fox.owner);
-    if (zFallback) return { x: zFallback.wx, z: zFallback.wz, label: '初始物資放置區' };
+    if (zFallback) {
+      if (canFoxReach(fox, zFallback.wx, zFallback.wz, true)) return { x: zFallback.wx, z: zFallback.wz, label: '初始物資放置區' };
+      const nearZ = findNearestReachableTileNear(fox, zFallback.wx, zFallback.wz);
+      if (nearZ) return { x: nearZ.wx, z: nearZ.wz, label: '初始物資放置區旁' };
+    }
     const homeTile = fox.owner === 2 && island.p2HubTile ? island.p2HubTile : island.hubTile;
-    return { x: homeTile.wx, z: homeTile.wz, label: '營地' };
+    const nearHome = findNearestReachableTileNear(fox, homeTile.wx, homeTile.wz);
+    if (nearHome) return { x: nearHome.wx, z: nearHome.wz, label: '營地' };
+    return { x: fox.x, z: fox.z, label: '營地' };
+  }
+
+  // 自動把空閒且清醒的成年／青少年狐狸派往無人施工（或尚缺人手）的建造／拆除工地，避免蓋多棟或忙完後放著不蓋
+  function autoDispatchIdleBuilders() {
+    if (!state || !island) return;
+    const sites = state.buildings.filter((b) => b.status === 'building' || b.status === 'demolishing');
+    if (!sites.length) return;
+    let changed = false;
+    for (const fox of state.foxes) {
+      if (fox.jobBuildingId) continue;
+      if (fox.state === 'resting') continue;
+      const stg = window.GAME_CONFIG.LIFE_STAGES[fox.stage];
+      if (!stg || stg.workRate <= 0) continue;
+
+      let bestSite = null;
+      let bestScore = Infinity;
+      for (const b of sites) {
+        if (isTwoPlayer() && b.owner !== fox.owner) continue;
+        const workers = getWorkersOf(b.id);
+        const maxW = getMaxWorkersFor(b);
+        if (workers.length >= maxW) continue;
+        if (!canFoxReach(fox, b.wx, b.wz, true)) continue;
+        // 沒人施工的工地優先級最高（-1000），再依距離遠近派工
+        const dist = Math.hypot(fox.x - b.wx, fox.z - b.wz);
+        const score = (workers.length === 0 ? -1000 : workers.length * 100) + dist;
+        if (score < bestScore) {
+          bestScore = score;
+          bestSite = b;
+        }
+      }
+      if (bestSite) {
+        fox.jobBuildingId = bestSite.id;
+        fox.state = 'idle';
+        fox.targetResId = null;
+        fox.plantTileKey = null;
+        fox.carrying = 0;
+        fox.carryType = null;
+        fox.path = null;
+        changed = true;
+      }
+    }
+    if (changed) notifyDirty();
   }
 
   // 狐狸防重疊排斥：確保任何兩隻狐狸不會疊在一起，同時絕不把狐狸推出可通行陸地或橋樑護欄
@@ -1772,6 +1908,9 @@ window.FoxSim = (function () {
   function updateFoxes(dt) {
     const season = window.GAME_CONFIG.SEASONS[state.seasonIdx];
 
+    // 先把空閒清醒的狐狸自動派去支援尚未完工的工地
+    autoDispatchIdleBuilders();
+
     for (const fox of state.foxes) {
       const stageCfg = window.GAME_CONFIG.LIFE_STAGES[fox.stage];
       const sickMult = fox.isSick ? 0.55 : 1.0;
@@ -1779,6 +1918,10 @@ window.FoxSim = (function () {
       const effectiveWorkRate = stageCfg.workRate * sickMult;
 
       if (fox.energy < 20 && fox.state !== 'resting') {
+        if (fox.state === 'haul_to_site' || fox.state === 'haul_to_source') {
+          fox.carrying = 0;
+          fox.carryType = null;
+        }
         fox.state = 'resting';
         fox.sleepingOutside = false;
       }
@@ -1862,6 +2005,10 @@ window.FoxSim = (function () {
                   fox.state = 'idle';
                   notifyDirty();
                 } else if (mvSite === 'blocked') {
+                  myTrip.claimedBy = null;
+                  fox.carrying = 0;
+                  fox.carryType = null;
+                  fox.state = 'idle';
                   wanderAround(fox, fox.x, fox.z, dt, moveSpeed * 0.5);
                 }
                 continue;
@@ -1874,6 +2021,8 @@ window.FoxSim = (function () {
                   fox.carryType = 'wood';
                   fox.state = 'haul_to_site';
                 } else if (mvSrc === 'blocked') {
+                  myTrip.claimedBy = null;
+                  fox.state = 'idle';
                   wanderAround(fox, fox.x, fox.z, dt, moveSpeed * 0.5);
                 }
                 continue;
@@ -2054,7 +2203,7 @@ window.FoxSim = (function () {
 
           if (fox.state === 'toPlant') {
             const tile = fox.plantTileKey ? island.tileMap.get(fox.plantTileKey) : null;
-            if (!tile || !tile.buildable || tile.buildingId || tile.resourceId) {
+            if (!tile || !tile.buildable || tile.buildingId || tile.resourceId || tile.supplyZoneId) {
               fox.plantTileKey = null;
               fox.state = 'idle';
               continue;

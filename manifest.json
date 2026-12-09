@@ -2,7 +2,7 @@
   "name": "Foxylinders｜狐狸孤島求生",
   "short_name": "Foxylinders",
   "description": "暖色低多邊形 3D 四季孤島求生模擬遊戲，支援電腦與手機橫直屏遊玩。",
-  "start_url": "./?v=1.8.0",
+  "start_url": "./?v=1.8.1",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",

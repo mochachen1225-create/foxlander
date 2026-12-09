@@ -12,13 +12,13 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Foxylinders" />
   <title>Foxylinders｜狐狸孤島求生</title>
-  <link rel="manifest" href="manifest.json?v=1.8.0" />
-  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=1.8.0" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1.8.0" />
-  <link rel="stylesheet" href="style.css?v=1.8.0" />
+  <link rel="manifest" href="manifest.json?v=1.8.1" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=1.8.1" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1.8.1" />
+  <link rel="stylesheet" href="style.css?v=1.8.1" />
   <script>
     (function () {
-      var APP_VER = '1.8.0';
+      var APP_VER = '1.8.1';
       try {
         var prev = localStorage.getItem('foxylinders_app_version');
         if (prev !== APP_VER) {
@@ -42,6 +42,7 @@
     })();
   </script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
 </head>
 <body>
   <!-- 3D 畫布容器 -->
@@ -50,7 +51,7 @@
   <!-- 開局主選單 -->
   <div id="start-screen" class="overlay-screen">
     <div class="start-card">
-      <div class="brand-badge">🦊 3D 四季孤島求生模擬 · v1.8.0</div>
+      <div class="brand-badge">🦊 3D 四季孤島求生模擬 · v1.8.1</div>
       <h1 class="game-title">Foxylinders</h1>
       <p class="game-subtitle">從零建築荒島起步！設採集範圍、架橋過河、蓋屋建醫院，撐過春夏秋冬！</p>
 
@@ -336,11 +337,11 @@
   <div id="toast-container"></div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="js/config.js?v=1.8.0"></script>
-  <script src="js/island.js?v=1.8.0"></script>
-  <script src="js/scene3d.js?v=1.8.0"></script>
-  <script src="js/sim.js?v=1.8.0"></script>
-  <script src="js/net.js?v=1.8.0"></script>
-  <script src="js/main.js?v=1.8.0"></script>
+  <script src="js/config.js?v=1.8.1"></script>
+  <script src="js/island.js?v=1.8.1"></script>
+  <script src="js/scene3d.js?v=1.8.1"></script>
+  <script src="js/sim.js?v=1.8.1"></script>
+  <script src="js/net.js?v=1.8.1"></script>
+  <script src="js/main.js?v=1.8.1"></script>
 </body>
 </html>
