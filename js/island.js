@@ -62,24 +62,24 @@ window.IslandGenerator = (function () {
       }
     }
 
-    // 隨機河川曲線參數
+    // 隨機河川曲線參數（隨 3 倍面積島嶼比例調整）
     const riverAngle = rand() * Math.PI;
-    const riverOffset = (rand() - 0.5) * 2.4;
-    const riverWaveFreq = 0.24 + rand() * 0.18;
-    const riverWaveAmp = 1.1 + rand() * 1.2;
+    const riverOffset = (rand() - 0.5) * (baseRadius * 0.28);
+    const riverWaveFreq = 0.14 + rand() * 0.12;
+    const riverWaveAmp = 1.6 + rand() * 1.8;
     const cosR = Math.cos(riverAngle);
     const sinR = Math.sin(riverAngle);
 
-    // 圓潤的懸崖高地（1~2 座小山丘）
+    // 圓潤的懸崖高地（2~4 座小山丘，配合 3 倍面積）
     const cliffCenters = [];
-    const cliffCount = sizeKey === 'small' ? 1 : 2;
+    const cliffCount = sizeKey === 'small' ? 2 : sizeKey === 'medium' ? 3 : 4;
     for (let i = 0; i < cliffCount; i++) {
-      const ang = rand() * Math.PI * 2;
-      const dist = baseRadius * (0.34 + rand() * 0.22);
+      const ang = (i / cliffCount) * Math.PI * 2 + rand() * 0.9;
+      const dist = baseRadius * (0.36 + rand() * 0.24);
       cliffCenters.push({
         x: Math.cos(ang) * dist,
         z: Math.sin(ang) * dist,
-        r: 2.3 + rand() * 1.3
+        r: 2.8 + rand() * 1.6
       });
     }
 
@@ -125,7 +125,7 @@ window.IslandGenerator = (function () {
             const t = Math.max(0, Math.min(1, (wx * s.x + wz * s.z) / (segLen * segLen)));
             const px = s.x * t;
             const pz = s.z * t;
-            const causeway = 1.45 - Math.hypot(wx - px, wz - pz);
+            const causeway = 1.85 - Math.hypot(wx - px, wz - pz);
             if (causeway > best) best = causeway;
           }
         }
@@ -274,9 +274,10 @@ window.IslandGenerator = (function () {
       tiles.find((t) => t.buildable && t !== hubTile);
 
     // 雙人模式 P2 降落點（盡量選在距離 P1 較遠的草地）
+    const p2MinDist = Math.max(8.0, baseRadius * 0.6);
     const p2HubTile =
       tiles
-        .filter((t) => t.terrain === 'grass' && t.buildable && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= 5.0)
+        .filter((t) => t.terrain === 'grass' && t.buildable && Math.hypot(t.wx - hubTile.wx, t.wz - hubTile.wz) >= p2MinDist)
         .sort((a, b) => Math.hypot(b.wx - hubTile.wx, b.wz - hubTile.wz) - Math.hypot(a.wx - hubTile.wx, a.wz - hubTile.wz))[0] ||
       houseTile;
 

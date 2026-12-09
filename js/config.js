@@ -2,7 +2,8 @@
 window.GAME_CONFIG = {
   SAVE_KEY: 'foxylinders_save_v3',
   DAYS_PER_YEAR: 120,
-  DAYS_PER_SEASON: 30, // 一年 120 天，分四季（每季 30 天）
+  DAYS_PER_SEASON: 30, // 一年 120 天，分四季（每季 30 天 = 1 個月）
+  DAYS_PER_MONTH: 30,
   SECONDS_PER_DAY: 60, // 1x 速度下 60 秒（1 分鐘）為一天，搭配 x2/x4/x8/x16 倍速
 
   SEASONS: [
@@ -107,9 +108,9 @@ window.GAME_CONFIG = {
   },
 
   ISLAND_SIZES: {
-    small: { label: '小島', grid: 22, radius: 9.2 },
-    medium: { label: '中島', grid: 26, radius: 11.2 },
-    large: { label: '大島', grid: 30, radius: 13.0 }
+    small: { label: '小島', grid: 38, radius: 15.9 },
+    medium: { label: '中島', grid: 45, radius: 19.4 },
+    large: { label: '大島', grid: 52, radius: 22.5 }
   },
 
   // 隨機與多樣地圖形狀設定
@@ -193,26 +194,26 @@ window.GAME_CONFIG = {
     { id: 'harvesting', label: '⑤ 採摘' }
   ],
 
-  // 四季專屬果叢與野生果樹（食物來源）
+  // 四季專屬果叢與野生果樹（食物來源＋農田作物設定：含生長季節與生長天數，基礎 30 天＝1 個月）
   SEASONAL_PLANTS: {
     spring: [
-      { id: 'strawberry', name: '🍓 野生草莓叢', yield: 5, berryColor: 0xe63946, leafColor: 0x5fb854, accentColor: 0xffffff, shape: 'bush' },
-      { id: 'cherry_bush', name: '🍒 春櫻果叢', yield: 6, berryColor: 0xd62839, leafColor: 0x7bc96f, accentColor: 0xffb3c6, shape: 'tall' },
-      { id: 'apple_tree', name: '🍎 野生蘋果果樹', yield: 8, berryColor: 0xe63946, leafColor: 0x58b34e, accentColor: 0xffd166, shape: 'fruit_tree' }
+      { id: 'strawberry', name: '🍓 野生草莓叢', yield: 5, farmYield: 14, growDays: 30, growSeasons: ['spring', 'summer'], berryColor: 0xe63946, leafColor: 0x5fb854, accentColor: 0xffffff, shape: 'bush' },
+      { id: 'cherry_bush', name: '🍒 春櫻果叢', yield: 6, farmYield: 17, growDays: 34, growSeasons: ['spring', 'summer'], berryColor: 0xd62839, leafColor: 0x7bc96f, accentColor: 0xffb3c6, shape: 'tall' },
+      { id: 'apple_tree', name: '🍎 野生蘋果果樹', yield: 8, farmYield: 22, growDays: 42, growSeasons: ['spring', 'summer', 'autumn'], berryColor: 0xe63946, leafColor: 0x58b34e, accentColor: 0xffd166, shape: 'fruit_tree' }
     ],
     summer: [
-      { id: 'blueberry', name: '🫐 藍莓果叢', yield: 6, berryColor: 0x3a6fd8, leafColor: 0x479c43, accentColor: 0x90c2ff, shape: 'bush' },
-      { id: 'melon', name: '🍈 陽光甜瓜藤', yield: 7, berryColor: 0x8ac926, leafColor: 0x3b8c36, accentColor: 0xffd166, shape: 'melon' },
-      { id: 'peach_wild_tree', name: '🍑 野生蜜桃果樹', yield: 9, berryColor: 0xff8fa3, leafColor: 0x4c9e41, accentColor: 0xffcad4, shape: 'fruit_tree' }
+      { id: 'blueberry', name: '🫐 藍莓果叢', yield: 6, farmYield: 16, growDays: 32, growSeasons: ['summer', 'autumn'], berryColor: 0x3a6fd8, leafColor: 0x479c43, accentColor: 0x90c2ff, shape: 'bush' },
+      { id: 'melon', name: '🍈 陽光甜瓜藤', yield: 7, farmYield: 20, growDays: 38, growSeasons: ['summer', 'autumn'], berryColor: 0x8ac926, leafColor: 0x3b8c36, accentColor: 0xffd166, shape: 'melon' },
+      { id: 'peach_wild_tree', name: '🍑 野生蜜桃果樹', yield: 9, farmYield: 25, growDays: 45, growSeasons: ['summer', 'autumn'], berryColor: 0xff8fa3, leafColor: 0x4c9e41, accentColor: 0xffcad4, shape: 'fruit_tree' }
     ],
     autumn: [
-      { id: 'persimmon', name: '🍊 秋柿果叢', yield: 6, berryColor: 0xf27d16, leafColor: 0xd98a2b, accentColor: 0xf9c74f, shape: 'tall' },
-      { id: 'mushroom', name: '🍄 森林香菇叢', yield: 5, berryColor: 0xc84b31, leafColor: 0x9c6644, accentColor: 0xfff1d0, shape: 'mushroom' },
-      { id: 'pear_tree', name: '🍐 黃金秋梨果樹', yield: 8, berryColor: 0xf4d35e, leafColor: 0xd97d2b, accentColor: 0xffe66d, shape: 'fruit_tree' }
+      { id: 'persimmon', name: '🍊 秋柿果叢', yield: 6, farmYield: 18, growDays: 36, growSeasons: ['autumn', 'winter'], berryColor: 0xf27d16, leafColor: 0xd98a2b, accentColor: 0xf9c74f, shape: 'tall' },
+      { id: 'mushroom', name: '🍄 森林香菇叢', yield: 5, farmYield: 14, growDays: 30, growSeasons: ['spring', 'autumn', 'winter'], berryColor: 0xc84b31, leafColor: 0x9c6644, accentColor: 0xfff1d0, shape: 'mushroom' },
+      { id: 'pear_tree', name: '🍐 黃金秋梨果樹', yield: 8, farmYield: 23, growDays: 42, growSeasons: ['autumn', 'spring'], berryColor: 0xf4d35e, leafColor: 0xd97d2b, accentColor: 0xffe66d, shape: 'fruit_tree' }
     ],
     winter: [
-      { id: 'snowberry', name: '❄️ 冰霜雪莓叢', yield: 3, berryColor: 0x72d6f5, leafColor: 0x89a8b2, accentColor: 0xffffff, shape: 'bush' },
-      { id: 'citrus_wild_tree', name: '🍊 耐寒冬橘果樹', yield: 5, berryColor: 0xf77f00, leafColor: 0x6b9080, accentColor: 0xffffff, shape: 'fruit_tree' }
+      { id: 'snowberry', name: '❄️ 冰霜雪莓叢', yield: 3, farmYield: 14, growDays: 30, growSeasons: ['winter', 'spring'], berryColor: 0x72d6f5, leafColor: 0x89a8b2, accentColor: 0xffffff, shape: 'bush' },
+      { id: 'citrus_wild_tree', name: '🍊 耐寒冬橘果樹', yield: 5, farmYield: 19, growDays: 36, growSeasons: ['winter', 'autumn'], berryColor: 0xf77f00, leafColor: 0x6b9080, accentColor: 0xffffff, shape: 'fruit_tree' }
     ]
   },
 
@@ -256,7 +257,7 @@ window.GAME_CONFIG = {
       id: 'house_stone',
       name: '石鐵大宅',
       icon: '🏰',
-      desc: '石頭、鐵礦與黏土築成的豪華大宅（佔地 2×2，最多指定入住 10 隻），大幅提升幸福值！需拆除舊屋後新建。',
+      desc: '石頭、鐵礦與黏土築成的豪華大宅（佔地 2×2，最多指定入住 10 隻），固定提升整體幸福值 +5%！需拆除舊屋後新建。',
       cost: { wood: 12, stone: 14, iron: 4, clay: 8 },
       buildTime: 12,
       demolishTime: 6,
@@ -265,7 +266,8 @@ window.GAME_CONFIG = {
       materialTier: 'stone',
       footprintW: 2,
       footprintH: 2,
-      happinessBonus: 3,
+      happinessBonus: 5,
+      happinessCap: 10,
       requireNear: null,
       housingCapacity: 10,
       housingByLevel: [0, 10]
@@ -274,7 +276,7 @@ window.GAME_CONFIG = {
       id: 'bridge',
       name: '過河木橋',
       icon: '🌉',
-      desc: '蓋在河道格子上！狐狸無法直接過河，必須設置木橋才能安全通行到對岸。',
+      desc: '蓋在河道格子上（可按 R 旋轉橋面方向）！狐狸不可穿過木橋兩側欄杆，必須走上正確的橋面道路方向才能通行過河。',
       cost: { wood: 6 },
       buildTime: 5,
       demolishTime: 3,
@@ -405,14 +407,15 @@ window.GAME_CONFIG = {
       id: 'hospital',
       name: '孤島醫院',
       icon: '🏨',
-      desc: '★ 大型醫療設施：派駐多名醫護狐狸全面守護全島健康，強效治癒重症並大幅防止病死！',
+      desc: '★ 大型醫療設施：派駐多名醫護狐狸全面守護全島健康，強效治癒重症並固定提升整體幸福值 +6%！',
       cost: { wood: 20, stone: 16, iron: 6, clay: 10 },
       buildTime: 12,
       demolishTime: 6,
       maxWorkers: 3,
       healPower: 48,
       sickProtect: 0.9,
-      happinessBonus: 5,
+      happinessBonus: 6,
+      happinessCap: 12,
       resourceType: null,
       requireNear: null
     },
@@ -420,14 +423,14 @@ window.GAME_CONFIG = {
       id: 'farm',
       name: '狐狸農田',
       icon: '🌾',
-      desc: '依島上已發現的果實種植，完整經歷「取種子 → 種下 → 到達季節 → 生長 → 採摘」五階段！',
+      desc: '可設定種植作物，顯示適合季節與生長時長（遊戲內 1 個月＝30 天起，依作物不同延長），完整經歷五階段收成！',
       cost: { wood: 10, clay: 4 },
       buildTime: 8,
       demolishTime: 4,
       maxWorkers: 3,
       resourceType: null,
       produces: 'food',
-      yieldPerTrip: 8,
+      yieldPerTrip: 14,
       requireNear: null
     },
     orchard: {
@@ -477,12 +480,13 @@ window.GAME_CONFIG = {
       id: 'kitchen',
       name: '狐狸廚房',
       icon: '🍳',
-      desc: '★ 幸福設施：分派狐狸去煮飯與烘焙麵粉，做出熱騰騰料理大幅提升幸福值！',
+      desc: '★ 幸福設施：分派狐狸煮飯與烘焙麵粉，有人值班時固定提升整體幸福值 +8%！',
       cost: { wood: 12, stone: 6, clay: 4 },
       buildTime: 8,
       demolishTime: 5,
       maxWorkers: 2,
-      happinessBonus: 6,
+      happinessBonus: 8,
+      happinessCap: 16,
       requiresWorkerForHappy: true,
       resourceType: null,
       produces: 'food',
@@ -493,36 +497,41 @@ window.GAME_CONFIG = {
       id: 'swing',
       name: '盪鞦韆',
       icon: '🛝',
-      desc: '★ 玩樂設施：可愛木頭盪鞦韆，讓大小狐狸玩耍放鬆、提升全島幸福值！',
+      desc: '★ 玩樂設施：可愛木頭盪鞦韆，讓大小狐狸玩耍放鬆，固定提升整體幸福值 +6%！',
       cost: { wood: 10, stone: 2 },
       buildTime: 5,
       demolishTime: 3,
       maxWorkers: 0,
-      happinessBonus: 5,
+      happinessBonus: 6,
+      happinessCap: 12,
       requireNear: null
     },
     garden: {
       id: 'garden',
       name: '觀賞花亭',
       icon: '🏮',
-      desc: '★ 觀賞設施：石燈與四季花草小亭，美化孤島並持續提升全島幸福值！',
-      cost: { wood: 8, stone: 8, clay: 4 },
-      buildTime: 6,
-      demolishTime: 3,
+      desc: '★ 觀賞設施（佔地 3×2，可按 R 旋轉）：小院子內有涼亭、石燈、花圃與小石徑，固定提升整體幸福值 +8%！',
+      cost: { wood: 12, stone: 10, clay: 6 },
+      buildTime: 7,
+      demolishTime: 4,
       maxWorkers: 0,
-      happinessBonus: 4,
+      footprintW: 3,
+      footprintH: 2,
+      happinessBonus: 8,
+      happinessCap: 16,
       requireNear: null
     },
     campfire: {
       id: 'campfire',
       name: '溫暖營火',
       icon: '🔥',
-      desc: '提升全島狐狸的幸福值並減少冬天生病機率，讓狐狸更長壽。',
+      desc: '固定提升整體幸福值 +5% 並減少冬天生病機率，讓狐狸更長壽。',
       cost: { wood: 8, stone: 6 },
       buildTime: 5,
       demolishTime: 3,
       maxWorkers: 0,
-      happinessBonus: 4,
+      happinessBonus: 5,
+      happinessCap: 10,
       requireNear: null
     }
   },

@@ -165,28 +165,32 @@
   }
 
   function loop(now) {
-    const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.1, Math.max(0, (now - lastFrameTime) / 1000));
     lastFrameTime = now;
 
-    const stLoop = window.FoxSim.getState();
-    if (stLoop) {
-      processCameraKeys(dt);
-      // 線上訪客端由房主權威模擬並同步快照；本機或房主端正常 tick
-      if (!(window.FoxNet && window.FoxNet.isGuest())) {
-        window.FoxSim.tick(dt);
-        if (window.FoxNet && window.FoxNet.isHost() && window.FoxNet.isConnected()) {
-          window.FoxNet.sendSnapshot(window.FoxSim.exportSnapshot());
+    try {
+      const stLoop = window.FoxSim.getState();
+      if (stLoop) {
+        processCameraKeys(dt);
+        // 線上訪客端由房主權威模擬並同步快照；本機或房主端正常 tick
+        if (!(window.FoxNet && window.FoxNet.isGuest())) {
+          window.FoxSim.tick(dt);
+          if (window.FoxNet && window.FoxNet.isHost() && window.FoxNet.isConnected()) {
+            window.FoxNet.sendSnapshot(window.FoxSim.exportSnapshot());
+          }
         }
+        if (window.Scene3D.applyTimeOfDay) {
+          window.Scene3D.applyTimeOfDay(stLoop.dayProgress || 0);
+        }
+      } else {
+        window.Scene3D.rotateCamera(dt * 0.14);
       }
-      if (window.Scene3D.applyTimeOfDay) {
-        window.Scene3D.applyTimeOfDay(stLoop.dayProgress || 0);
-      }
-    } else {
-      window.Scene3D.rotateCamera(dt * 0.14);
-    }
 
-    window.Scene3D.render(dt);
-    requestAnimationFrame(loop);
+      window.Scene3D.render(dt);
+    } catch (err) {
+      console.error('[Foxylinders loop error]', err);
+    }
   }
 
   function bindStartMenu() {
@@ -472,7 +476,7 @@
     });
     const extra =
       def.placeOn === 'river'
-        ? '（請點擊河道綠色格架設過河木橋）'
+        ? '（請點擊河道綠色格架橋，按 R 旋轉橋面方向，黃色箭頭為通行道路、不可穿過欄杆）'
         : def.requireNear === 'water'
         ? '（需蓋在海邊或河邊）'
         : def.gatherRadius
@@ -803,7 +807,10 @@
         const cap = def.storageByLevel[b.level];
         html += `<div class="info-row"><span>提供儲存容量</span><strong>+${cap}</strong></div>`;
       } else if (b.type === 'bridge') {
-        html += `<div class="info-row"><span>通行狀態</span><strong>✅ 已打通河道，狐狸可安全過河</strong></div>`;
+        const rot = ((b.rotation || 0) % 4 + 4) % 4;
+        const dirText = rot === 0 || rot === 2 ? '↔️ 東西向通行（南北有欄杆）' : '↕️ 南北向通行（東西有欄杆）';
+        html += `<div class="info-row"><span>通行狀態</span><strong>✅ 已打通河道</strong></div>`;
+        html += `<div class="info-row"><span>橋面方向</span><strong>${dirText}</strong></div>`;
       } else if (b.type === 'clinic' || b.type === 'hospital') {
         const workers = window.FoxSim.getWorkersOf(b.id).length;
         html += `
@@ -849,18 +856,31 @@
         const stageList = window.GAME_CONFIG.FARM_STAGES;
         const curStageIdx = Math.max(0, stageList.findIndex((s) => s.id === (b.farmStage || 'get_seed')));
         const meta = window.FoxSim.getPlantMeta(curCrop);
-        const seasonNames = { spring: '🌸 春天', summer: '☀️ 夏天', autumn: '🍁 秋天', winter: '❄️ 冬天' };
-        const needSeason = meta ? seasonNames[meta.seasonId] : '🌸 春天';
+        const seasonNames = { spring: '🌸 春', summer: '☀️ 夏', autumn: '🍁 秋', winter: '❄️ 冬' };
+        const formatSeasons = (arr) => (arr && arr.length ? arr.map((s) => seasonNames[s] || s).join('・') : '🌸 春');
+        const growSeasonsStr = meta ? formatSeasons(meta.growSeasons) : '🌸 春・☀️ 夏';
+        const growDays = meta ? meta.growDays : 30;
+        const growMonths = (growDays / (window.GAME_CONFIG.DAYS_PER_MONTH || 30)).toFixed(1).replace(/\.0$/, '');
+        const curGrowDays = Math.min(growDays, b.farmGrowDays || 0);
+        const growPct = Math.round((curGrowDays / growDays) * 100);
 
-        html += `<label style="font-size:12px;font-weight:700;color:#6d5440">種植果實（島上已發現種子）</label>`;
+        html += `<label style="font-size:12px;font-weight:700;color:#6d5440">設定種植作物（標示生長季節與時長）</label>`;
         html += `<select id="ins-farm-crop" class="crop-select">`;
         for (const sid of seeds) {
           const m = window.FoxSim.getPlantMeta(sid);
           if (!m) continue;
-          html += `<option value="${sid}" ${sid === curCrop ? 'selected' : ''}>${m.plant.name}（${seasonNames[m.seasonId]}生長）</option>`;
+          html += `<option value="${sid}" ${sid === curCrop ? 'selected' : ''}>${m.plant.name}（${formatSeasons(m.growSeasons)}｜${m.growDays}天）</option>`;
         }
         html += `</select>`;
-        html += `<div class="info-row"><span>適合生長季節</span><strong>${needSeason}</strong></div>`;
+        html += `<div class="info-row"><span>適合生長季節</span><strong>${growSeasonsStr}</strong></div>`;
+        html += `<div class="info-row"><span>生長時長</span><strong>${growDays} 天（約 ${growMonths} 個月）</strong></div>`;
+        html += `<div class="info-row"><span>每次收成量</span><strong>+${meta ? meta.farmYield : 14} 食物</strong></div>`;
+        if (b.farmStage === 'growing' || b.farmStage === 'waiting_season') {
+          html += `
+            <div class="info-row"><span>目前生長進度</span><strong>${curGrowDays.toFixed(1)} / ${growDays} 天（${growPct}%）</strong></div>
+            <div class="bar-wrap"><div class="bar-fill" style="width:${growPct}%;background:#52b788"></div></div>
+          `;
+        }
         html += `<div class="farm-steps">`;
         stageList.forEach((sg, idx) => {
           const cls = idx < curStageIdx ? 'done' : idx === curStageIdx ? 'active' : '';
@@ -877,15 +897,19 @@
         }
         html += `</select>`;
       } else if (b.type === 'windmill') {
-        html += `<div class="info-row"><span>功能</span><strong>磨麵粉（食物種類＋幸福值 +4）</strong></div>`;
+        html += `<div class="info-row"><span>功能</span><strong>磨麵粉（增加食物多樣性，基礎幸福 +2/日）</strong></div>`;
       } else if (def.happinessBonus) {
-        const extraNote = def.requiresWorkerForHappy ? '（需派狐狸煮飯）' : '（自動生效）';
-        html += `<div class="info-row"><span>每日幸福值加成</span><strong>+${def.happinessBonus}${extraNote}</strong></div>`;
+        const extraNote = def.requiresWorkerForHappy ? '（需派狐狸煮飯生效）' : '（完工即固定生效）';
+        const capPct = def.happinessCap || def.happinessBonus * 2;
+        const teamBonus = window.FoxSim.getFacilityHappinessBonus(b.owner || 1).total;
+        html += `<div class="info-row"><span>整體幸福值固定加成</span><strong>+${def.happinessBonus}%（同類上限 +${capPct}%）${extraNote}</strong></div>`;
+        html += `<div class="info-row"><span>目前全島設施總加成</span><strong>+${teamBonus}%</strong></div>`;
       }
 
       const maxW = window.FoxSim.getMaxWorkersFor(b);
       if (maxW > 0) {
         const workers = window.FoxSim.getWorkersOf(b.id);
+        const isFull = workers.length >= maxW;
         const idleCount = window.FoxSim.getIdleWorkableFoxes(window.FoxSim.isTwoPlayer() ? b.owner : null).length;
         const roleLabel =
           b.status === 'building'
@@ -895,6 +919,15 @@
             : b.type === 'clinic' || b.type === 'hospital'
             ? '指派醫護狐狸'
             : '指派工作狐狸';
+        const workCandidates = st.foxes
+          .filter((f) => {
+            if (f.jobBuildingId === b.id) return false;
+            const stg = window.GAME_CONFIG.LIFE_STAGES[f.stage];
+            if (!stg || stg.workRate <= 0) return false;
+            if (window.FoxSim.isTwoPlayer() && f.owner !== b.owner) return false;
+            return true;
+          })
+          .sort((a, c) => (a.jobBuildingId == null ? -1 : 1) - (c.jobBuildingId == null ? -1 : 1));
         html += `
           <div class="worker-assign">
             <div>
@@ -904,7 +937,48 @@
             <div class="worker-btns">
               <button type="button" id="ins-w-minus" ${workers.length <= 0 ? 'disabled' : ''}>－</button>
               <strong>${workers.length}/${maxW}</strong>
-              <button type="button" id="ins-w-plus" ${workers.length >= maxW || idleCount <= 0 ? 'disabled' : ''}>＋</button>
+              <button type="button" id="ins-w-plus" ${isFull || idleCount <= 0 ? 'disabled' : ''}>＋</button>
+            </div>
+          </div>
+          <div class="resident-box" style="margin-top:6px">
+            <div class="resident-title">👷 指定工作人員名單</div>
+            ${
+              workers.length
+                ? `<div class="resident-list">
+                    ${workers
+                      .map((wf) => {
+                        const stg = window.GAME_CONFIG.LIFE_STAGES[wf.stage];
+                        return `
+                          <div class="resident-row">
+                            <span>🦊 ${wf.name}（${wf.gender === 'M' ? '♂' : '♀'}・${stg.label} ${Math.round(stg.workRate * 100)}%）</span>
+                            <button type="button" class="worker-remove-btn resident-remove-btn" data-fox-id="${wf.id}">離職</button>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+                : `<div class="resident-empty">目前尚未指派狐狸</div>`
+            }
+            <div class="resident-add-row">
+              <select id="ins-worker-select" class="crop-select" style="margin:0;flex:1" ${isFull || workCandidates.length === 0 ? 'disabled' : ''}>
+                ${
+                  workCandidates.length
+                    ? workCandidates
+                        .map((cf) => {
+                          const stg = window.GAME_CONFIG.LIFE_STAGES[cf.stage];
+                          const curJob = cf.jobBuildingId ? st.buildings.find((x) => x.id === cf.jobBuildingId) : null;
+                          const tag = curJob
+                            ? `調任自 ${window.GAME_CONFIG.BUILDINGS[curJob.type].name}#${curJob.id}`
+                            : '✨空閒';
+                          return `<option value="${cf.id}">${cf.name}（${stg.label}・${tag}）</option>`;
+                        })
+                        .join('')
+                    : '<option value="">沒有可指派的狐狸</option>'
+                }
+              </select>
+              <button type="button" id="ins-worker-add" class="resident-add-btn" ${isFull || workCandidates.length === 0 ? 'disabled' : ''}>
+                ${isFull ? '已額滿' : '＋ 指派'}
+              </button>
             </div>
           </div>
         `;
@@ -960,6 +1034,29 @@
         };
       });
 
+      const addWorkerBtn = $('ins-worker-add');
+      const addWorkerSel = $('ins-worker-select');
+      if (addWorkerBtn && addWorkerSel) {
+        addWorkerBtn.onclick = () => {
+          const fid = Number(addWorkerSel.value);
+          if (fid) {
+            dispatchAction(
+              { kind: 'assignSpecificWorker', buildingId: b.id, foxId: fid },
+              () => window.FoxSim.assignSpecificWorker(b.id, fid)
+            );
+          }
+        };
+      }
+      document.querySelectorAll('.worker-remove-btn').forEach((btn) => {
+        btn.onclick = () => {
+          const fid = Number(btn.dataset.foxId);
+          dispatchAction(
+            { kind: 'unassignSpecificWorker', buildingId: b.id, foxId: fid },
+            () => window.FoxSim.unassignSpecificWorker(b.id, fid)
+          );
+        };
+      });
+
       const addResBtn = $('ins-resident-add');
       const addResSel = $('ins-resident-select');
       if (addResBtn && addResSel) {
@@ -996,6 +1093,13 @@
         const d = window.GAME_CONFIG.BUILDINGS[b.type];
         return d && d.isHouse && b.status === 'active' && (!window.FoxSim.isTwoPlayerVersus() || b.owner === f.owner);
       });
+      const workplaces = st.buildings.filter((b) => {
+        if (window.FoxSim.getMaxWorkersFor(b) <= 0) return false;
+        if (window.FoxSim.isTwoPlayer() && b.owner !== f.owner) return false;
+        return true;
+      });
+      const facBonus = window.FoxSim.getFacilityHappinessBonus(f.owner || 1).total;
+      const baseHap = typeof f.baseHappiness === 'number' ? Math.round(f.baseHappiness) : Math.round(f.happiness);
       $('inspector-title').textContent = `${pTag}🦊 ${f.name}（${f.gender === 'M' ? '♂ 公' : '♀ 母'}）`;
       $('inspector-body').innerHTML = `
         <div style="margin-bottom:8px">${shelterTxt}${sickTxt}</div>
@@ -1005,8 +1109,28 @@
         <div class="info-row"><span>目前工作</span><strong>${jobName}</strong></div>
         <div class="info-row"><span>飽食度</span><strong>${Math.round(f.hunger)}%</strong></div>
         <div class="info-row"><span>健康度</span><strong>${Math.round(f.health)}%</strong></div>
-        <div class="info-row"><span>幸福值</span><strong>${Math.round(f.happiness)}%</strong></div>
+        <div class="info-row"><span>幸福值</span><strong>${Math.round(f.happiness)}%（基礎 ${baseHap}% + 設施 +${facBonus}%）</strong></div>
         <div class="info-row"><span>體力</span><strong>${Math.round(f.energy)}%</strong></div>
+        ${
+          stg.workRate > 0 && workplaces.length
+            ? `<div class="resident-box" style="margin-top:8px">
+                <div class="resident-title">💼 指定工作崗位</div>
+                <select id="ins-fox-job-select" class="crop-select" style="margin:4px 0 0">
+                  <option value="0" ${f.jobBuildingId == null ? 'selected' : ''}>🌿 待命（不指派工作）</option>
+                  ${workplaces
+                    .map((wb) => {
+                      const wd = window.GAME_CONFIG.BUILDINGS[wb.type];
+                      const wCnt = window.FoxSim.getWorkersOf(wb.id).length;
+                      const wCap = window.FoxSim.getMaxWorkersFor(wb);
+                      const full = wCnt >= wCap && f.jobBuildingId !== wb.id;
+                      const stTag = wb.status === 'building' ? '施工' : wb.status === 'demolishing' ? '拆除' : '';
+                      return `<option value="${wb.id}" ${f.jobBuildingId === wb.id ? 'selected' : ''} ${full ? 'disabled' : ''}>${wd.icon} ${wd.name} #${wb.id}${stTag ? `(${stTag})` : ''}（${wCnt}/${wCap}${full ? ' 已滿' : ''}）</option>`;
+                    })
+                    .join('')}
+                </select>
+              </div>`
+            : ''
+        }
         ${
           houses.length
             ? `<div class="resident-box" style="margin-top:8px">
@@ -1027,6 +1151,25 @@
             : ''
         }
       `;
+      const foxJobSel = $('ins-fox-job-select');
+      if (foxJobSel) {
+        foxJobSel.onchange = (e) => {
+          const targetId = Number(e.target.value);
+          if (targetId === 0) {
+            if (f.jobBuildingId != null) {
+              dispatchAction(
+                { kind: 'unassignSpecificWorker', buildingId: f.jobBuildingId, foxId: f.id },
+                () => window.FoxSim.unassignSpecificWorker(f.jobBuildingId, f.id)
+              );
+            }
+          } else {
+            dispatchAction(
+              { kind: 'assignSpecificWorker', buildingId: targetId, foxId: f.id },
+              () => window.FoxSim.assignSpecificWorker(targetId, f.id)
+            );
+          }
+        };
+      }
       const foxHomeSel = $('ins-fox-home-select');
       if (foxHomeSel) {
         foxHomeSel.onchange = (e) => {
