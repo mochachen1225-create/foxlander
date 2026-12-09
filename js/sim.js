@@ -83,10 +83,95 @@ window.FoxSim = (function () {
     return state && state.mode === 'two_player';
   }
 
+  function emptyResBucket() {
+    return { food: 0, flour: 0, wood: 0, stone: 0, iron: 0, copper: 0, clay: 0 };
+  }
+
+  function sumResBucket(r) {
+    if (!r) return 0;
+    return (r.food || 0) + (r.flour || 0) + (r.wood || 0) + (r.stone || 0) + (r.iron || 0) + (r.copper || 0) + (r.clay || 0);
+  }
+
+  function clampStartResources(raw, cap) {
+    const keys = ['food', 'flour', 'wood', 'stone', 'iron', 'copper', 'clay'];
+    const out = emptyResBucket();
+    let total = 0;
+    for (const k of keys) {
+      out[k] = Math.max(0, Math.floor((raw && raw[k]) || 0));
+      total += out[k];
+    }
+    if (total > cap && total > 0) {
+      const ratio = cap / total;
+      let nextTotal = 0;
+      for (const k of keys) {
+        out[k] = Math.floor(out[k] * ratio);
+        nextTotal += out[k];
+      }
+      // 確保總量絕不超過上限
+      let overflow = nextTotal - cap;
+      for (let i = 0; i < keys.length && overflow > 0; i++) {
+        const take = Math.min(out[keys[i]], overflow);
+        out[keys[i]] -= take;
+        overflow -= take;
+      }
+    }
+    return out;
+  }
+
   function getResBucket(owner) {
     if (!state) return null;
     if (isTwoPlayerVersus() && owner === 2) return state.p2Resources;
     return state.resources;
+  }
+
+  function getInitialSupplyZone(owner) {
+    if (!state || !Array.isArray(state.initialSupplies)) return null;
+    const targetOwner = isTwoPlayerVersus() && owner === 2 ? 2 : 1;
+    return state.initialSupplies.find((z) => z.owner === targetOwner) || null;
+  }
+
+  function getInitialSupplyTotal(owner) {
+    const z = getInitialSupplyZone(owner);
+    if (!z || z.exhausted) return 0;
+    return sumResBucket(z.resources);
+  }
+
+  function getDisplayResources(owner) {
+    const own = owner || (state && state.activePlayer) || 1;
+    const wh = getResBucket(own) || emptyResBucket();
+    const z = getInitialSupplyZone(own);
+    const initR = z && !z.exhausted && z.resources ? z.resources : emptyResBucket();
+    return {
+      food: (wh.food || 0) + (initR.food || 0),
+      flour: (wh.flour || 0) + (initR.flour || 0),
+      wood: (wh.wood || 0) + (initR.wood || 0),
+      stone: (wh.stone || 0) + (initR.stone || 0),
+      iron: (wh.iron || 0) + (initR.iron || 0),
+      copper: (wh.copper || 0) + (initR.copper || 0),
+      clay: (wh.clay || 0) + (initR.clay || 0)
+    };
+  }
+
+  function checkInitialSupplyExhausted(zone) {
+    if (!zone || zone.exhausted) return;
+    if (sumResBucket(zone.resources) <= 0) {
+      zone.exhausted = true;
+      const t = island && island.tileMap.get(`${zone.gx},${zone.gz}`);
+      if (t) {
+        t.supplyZoneId = null;
+        if (!t.buildingId && !t.resourceId) {
+          t.buildable = t.terrain === 'grass' || t.terrain === 'sand';
+        }
+        invalidatePaths();
+      }
+      if (window.Scene3D && window.Scene3D.syncInitialSupplies) {
+        window.Scene3D.syncInitialSupplies(state.initialSupplies);
+      }
+      const pTag = isTwoPlayerVersus() ? `[P${zone.owner}] ` : '';
+      log(`${pTag}📦 初始物資放置區已全部用盡！該地無法再放置物資，請建造「物資倉庫」才能繼續採集與儲存物資。`, 'warn');
+    } else if (window.Scene3D && window.Scene3D.syncInitialSupplies) {
+      window.Scene3D.syncInitialSupplies(state.initialSupplies);
+    }
   }
 
   function newGame(options) {
@@ -135,8 +220,9 @@ window.FoxSim = (function () {
       seasonIdx: 0,
       speed: 1,
       ended: false,
-      resources: { flour: 0, ...diffCfg.startResources },
-      p2Resources: mode === 'two_player' && twoPlayerSub === 'versus' ? { flour: 0, ...diffCfg.startResources } : null,
+      resources: emptyResBucket(), // 倉庫內儲存的新物資（蓋好物資倉庫前為 0）
+      p2Resources: mode === 'two_player' && twoPlayerSub === 'versus' ? emptyResBucket() : null,
+      initialSupplies: [], // 初始物資放置區（僅供領取，用完後無法再存放物資）
       discoveredSeeds: ['strawberry', 'blueberry', 'persimmon', 'snowberry'],
       buildings: [], // 開局島上完全沒有任何建築，全部由玩家自行設置！
       foxes: [],
@@ -157,6 +243,34 @@ window.FoxSim = (function () {
     };
 
     const usedNames = new Set();
+    const initCap = cfg.INITIAL_SUPPLY_CAP || 160;
+
+    function createInitialSupplyAt(owner, nearTile) {
+      const candidates = findSafeLandSpawnTiles(nearTile, 12);
+      // 挑選緊鄰初始聚落、但不與中心點完全重疊的乾淨陸地格作為初始物資放置區
+      const chosen =
+        candidates.find((t) => Math.hypot(t.wx - nearTile.wx, t.wz - nearTile.wz) >= 0.9 && Math.hypot(t.wx - nearTile.wx, t.wz - nearTile.wz) <= 2.4 && t.buildable && !t.supplyZoneId) ||
+        candidates.find((t) => t.key !== nearTile.key && t.buildable && !t.supplyZoneId) ||
+        candidates[0] ||
+        nearTile;
+      const startRes = clampStartResources(diffCfg.startResources, initCap);
+      const zone = {
+        id: `init_supply_${owner}`,
+        owner,
+        gx: chosen.gx,
+        gz: chosen.gz,
+        wx: chosen.wx,
+        wz: chosen.wz,
+        height: chosen.height,
+        capacity: initCap,
+        resources: startRes,
+        exhausted: false
+      };
+      chosen.supplyZoneId = zone.id;
+      chosen.buildable = false;
+      state.initialSupplies.push(zone);
+      return zone;
+    }
 
     function spawnTeam(owner, tile, count) {
       const genders = [];
@@ -164,40 +278,73 @@ window.FoxSim = (function () {
       if (genders.every((g) => g === 'M')) genders[0] = 'F';
       if (genders.every((g) => g === 'F')) genders[0] = 'M';
       const startAges = [36, 42, 46, 34, 22];
-      const safeTiles = findSafeLandSpawnTiles(tile, count);
+      // 初始狐狸聚集在一起：圍繞初始登陸營地緊密排列，且彼此保持安全間距不重疊
+      const safeTiles = findSafeLandSpawnTiles(tile, Math.max(count + 4, 9));
+      const anchor = safeTiles[0] || tile;
+      const placed = [];
+      const minGap = 0.58;
+
       for (let i = 0; i < count; i++) {
-        const spTile = safeTiles[i % safeTiles.length] || tile;
-        const jx = (Math.random() - 0.5) * 0.28;
-        const jz = (Math.random() - 0.5) * 0.28;
-        const fx = spTile.wx + jx;
-        const fz = spTile.wz + jz;
+        let fx = anchor.wx;
+        let fz = anchor.wz;
+        let foundSpot = false;
+        // 優先在營地中心周圍 0.55~1.35 格內緊密環狀聚集
+        for (let ring = 0; ring < 3 && !foundSpot; ring++) {
+          const rad = ring === 0 ? 0.58 : ring === 1 ? 0.96 : 1.32;
+          const slots = ring === 0 ? Math.max(count, 5) : 10;
+          for (let s = 0; s < slots; s++) {
+            const ang = (s / slots) * Math.PI * 2 + i * 0.25;
+            const cx = anchor.wx + Math.cos(ang) * rad;
+            const cz = anchor.wz + Math.sin(ang) * rad;
+            const t = worldToTile(cx, cz);
+            if (!t || !isDryLandTile(t)) continue;
+            if (placed.some((p) => Math.hypot(p.x - cx, p.z - cz) < minGap)) continue;
+            fx = cx;
+            fz = cz;
+            foundSpot = true;
+            break;
+          }
+        }
+        if (!foundSpot) {
+          const spTile = safeTiles[i % safeTiles.length] || anchor;
+          fx = spTile.wx;
+          fz = spTile.wz;
+        }
+        placed.push({ x: fx, z: fz });
         const f = createFox(state.nextFoxId++, genders[i], startAges[i % startAges.length], fx, fz, usedNames, owner);
         f.y = Math.max(0.2, island.sampleTerrain(fx, fz).height);
         state.foxes.push(f);
       }
+      return anchor;
     }
 
     if (mode === 'two_player') {
-      spawnTeam(1, island.hubTile, 4);
-      spawnTeam(2, island.p2HubTile || island.hubTile, 4);
+      const p1Anchor = spawnTeam(1, island.hubTile, 4);
+      createInitialSupplyAt(1, p1Anchor);
+      const p2Anchor = spawnTeam(2, island.p2HubTile || island.hubTile, 4);
+      if (twoPlayerSub === 'versus') {
+        createInitialSupplyAt(2, p2Anchor);
+      }
     } else {
-      spawnTeam(1, island.hubTile, 5);
+      const p1Anchor = spawnTeam(1, island.hubTile, 5);
+      createInitialSupplyAt(1, p1Anchor);
     }
 
     assignShelterSlots();
 
     window.Scene3D.applySeason(0);
     window.Scene3D.buildIsland(island);
+    if (window.Scene3D.syncInitialSupplies) window.Scene3D.syncInitialSupplies(state.initialSupplies);
     window.Scene3D.syncFoxes(state.foxes);
 
     if (mode === 'two_player') {
       log(
-        `👥 雙人模式開始（${levelName}｜地圖：${island.shapeLabel}）！請 P1（橘狐）與 P2（藍狐）按 Tab 切換並從零開始建設！`,
+        `👥 雙人模式開始（${levelName}｜地圖：${island.shapeLabel}）！初始物資已放在營地旁，快先蓋「物資倉庫」才能開始採集與儲存新物資！`,
         'good'
       );
     } else {
       log(
-        `🏝️ 5 隻小狐狸登陸「${island.shapeLabel}」！島上尚無建築，快蓋房子並指定入住、設採集範圍並架橋過河吧！`,
+        `🏝️ 5 隻小狐狸已聚集登陸「${island.shapeLabel}」！初始物資放在營地旁（僅供領取），請先建造「物資倉庫」才能繼續採集與儲存新物資！`,
         'good'
       );
     }
@@ -235,7 +382,7 @@ window.FoxSim = (function () {
   function isDryLandTile(tile) {
     if (!tile) return false;
     if (tile.terrain !== 'grass' && tile.terrain !== 'sand') return false;
-    if (tile.buildingId || tile.resourceId) return false;
+    if (tile.buildingId || tile.resourceId || tile.supplyZoneId) return false;
     return true;
   }
 
@@ -248,7 +395,7 @@ window.FoxSim = (function () {
     if (tile.buildingId) {
       return hasActiveBridgeOnTile(tile); // 一般建築不可穿過！
     }
-    if (tile.resourceId) return false; // 樹木、果樹、果叢、礦脈、黏土不可穿過！
+    if (tile.resourceId || tile.supplyZoneId) return false; // 樹木、果樹、果叢、礦脈、黏土與初始物資放置區不可穿過！
     return true;
   }
 
@@ -533,15 +680,18 @@ window.FoxSim = (function () {
   }
 
   // ==================== 資源、倉庫與房子容量 ====================
-  function getTotalStored(owner) {
+  function getWarehouseStored(owner) {
     const r = getResBucket(owner || state.activePlayer);
-    if (!r) return 0;
-    return r.food + (r.flour || 0) + r.wood + r.stone + r.iron + r.copper + r.clay;
+    return sumResBucket(r);
+  }
+
+  function getTotalStored(owner) {
+    return getWarehouseStored(owner);
   }
 
   function getStorageCapacity(owner) {
     const cfg = window.GAME_CONFIG.BUILDINGS.warehouse.storageByLevel;
-    let cap = 160; // 開局無建築時的隨身營地物資上限，蓋倉庫後大幅提升
+    let cap = 0; // 必須蓋好「物資倉庫」才有可儲存新物資的容量！初始物資放置區僅供領取不可存放
     for (const b of state.buildings) {
       if (b.type === 'warehouse' && b.status === 'active') {
         if (!isTwoPlayerVersus() || b.owner === (owner || state.activePlayer)) {
@@ -550,6 +700,13 @@ window.FoxSim = (function () {
       }
     }
     return cap;
+  }
+
+  function canStoreNewResource(owner) {
+    const own = owner || (state && state.activePlayer) || 1;
+    const cap = getStorageCapacity(own);
+    if (cap <= 0) return false;
+    return getWarehouseStored(own) < cap;
   }
 
   function getHouseCapacity(b) {
@@ -725,25 +882,80 @@ window.FoxSim = (function () {
   }
 
   function canAfford(cost, owner) {
-    const r = getResBucket(owner || state.activePlayer);
+    const r = getDisplayResources(owner || state.activePlayer);
     for (const [k, v] of Object.entries(cost)) {
       if ((r[k] || 0) < v) return false;
     }
     return true;
   }
 
-  function spend(cost, owner) {
-    const r = getResBucket(owner || state.activePlayer);
-    for (const [k, v] of Object.entries(cost)) {
-      r[k] = Math.max(0, (r[k] || 0) - v);
+  function spendWithBreakdown(cost, owner) {
+    const own = owner || state.activePlayer || 1;
+    const wh = getResBucket(own);
+    const zone = getInitialSupplyZone(own);
+    const fromInitial = {};
+    const fromWarehouse = {};
+    let usedInitial = false;
+
+    for (const [k, rawV] of Object.entries(cost)) {
+      let need = Math.max(0, rawV || 0);
+      if (need <= 0) continue;
+      if (zone && !zone.exhausted && zone.resources && (zone.resources[k] || 0) > 0) {
+        const takeInit = Math.min(need, zone.resources[k]);
+        zone.resources[k] -= takeInit;
+        need -= takeInit;
+        if (takeInit > 0) {
+          fromInitial[k] = takeInit;
+          usedInitial = true;
+        }
+      }
+      if (need > 0 && wh) {
+        const takeWh = Math.min(need, wh[k] || 0);
+        wh[k] = Math.max(0, (wh[k] || 0) - takeWh);
+        if (takeWh > 0) fromWarehouse[k] = takeWh;
+      }
     }
+
+    if (usedInitial && zone) {
+      checkInitialSupplyExhausted(zone);
+    }
+    return { fromInitial, fromWarehouse };
+  }
+
+  function spend(cost, owner) {
+    return spendWithBreakdown(cost, owner);
+  }
+
+  function consumeOneResource(type, amount, owner) {
+    const own = owner || state.activePlayer || 1;
+    let remaining = amount;
+    let taken = 0;
+    const zone = getInitialSupplyZone(own);
+    if (zone && !zone.exhausted && zone.resources && (zone.resources[type] || 0) > 0) {
+      const takeInit = Math.min(remaining, zone.resources[type]);
+      zone.resources[type] -= takeInit;
+      remaining -= takeInit;
+      taken += takeInit;
+      if (takeInit > 0) checkInitialSupplyExhausted(zone);
+    }
+    if (remaining > 0) {
+      const wh = getResBucket(own);
+      if (wh && (wh[type] || 0) > 0) {
+        const takeWh = Math.min(remaining, wh[type]);
+        wh[type] -= takeWh;
+        remaining -= takeWh;
+        taken += takeWh;
+      }
+    }
+    return taken;
   }
 
   function addResource(type, amount, owner) {
     const own = owner || state.activePlayer || 1;
     const r = getResBucket(own);
     const cap = getStorageCapacity(own);
-    const cur = getTotalStored(own);
+    if (cap <= 0) return 0; // 沒有蓋好物資倉庫前不可存入新物資
+    const cur = getWarehouseStored(own);
     const space = Math.max(0, cap - cur);
     const actual = Math.min(amount, space);
     if (actual > 0) {
@@ -842,7 +1054,7 @@ window.FoxSim = (function () {
     const footprint = getFootprintTiles(tile, size, rot, type);
     if (!footprint || footprint.length !== dims.w * dims.h) return false;
     for (const t of footprint) {
-      if (!t.buildable || t.buildingId || t.resourceId) return false;
+      if (!t.buildable || t.buildingId || t.resourceId || t.supplyZoneId) return false;
     }
     if (def.requireNear === 'water' && !footprint.some((t) => t.nearWater)) return false;
     return true;
@@ -865,13 +1077,34 @@ window.FoxSim = (function () {
     const owner = (options && options.owner) || state.activePlayer || 1;
     const cost = getScaledCost(type, areaSize);
 
+    let spendInfo = { fromInitial: {}, fromWarehouse: {} };
     if (!isFree) {
       if (!canPlaceBuilding(type, tile, areaSize, rotation)) return null;
       if (!canAfford(cost, owner)) {
         toast('物資不足，無法建造！');
         return null;
       }
-      spend(cost, owner);
+      spendInfo = spendWithBreakdown(cost, owner);
+    }
+
+    const haulQueue = [];
+    if (!isFree) {
+      const initSum = sumResBucket(spendInfo.fromInitial);
+      const whSum = sumResBucket(spendInfo.fromWarehouse);
+      if (initSum > 0) {
+        const trips = Math.max(1, Math.min(3, Math.ceil(initSum / 14)));
+        const perTrip = Math.max(1, Math.ceil(initSum / trips));
+        for (let i = 0; i < trips; i++) {
+          haulQueue.push({ id: `i_${i}`, source: 'initial', amount: perTrip, claimedBy: null, delivered: false });
+        }
+      }
+      if (whSum > 0) {
+        const trips = Math.max(1, Math.min(3, Math.ceil(whSum / 14)));
+        const perTrip = Math.max(1, Math.ceil(whSum / trips));
+        for (let i = 0; i < trips; i++) {
+          haulQueue.push({ id: `w_${i}`, source: 'warehouse', amount: perTrip, claimedBy: null, delivered: false });
+        }
+      }
     }
 
     const footprint = getFootprintTiles(tile, areaSize, rotation, type) || [tile];
@@ -891,6 +1124,10 @@ window.FoxSim = (function () {
       footprintH: dims.h,
       tiles: footprint.map((t) => ({ gx: t.gx, gz: t.gz })),
       costPaid: cost,
+      haulQueue,
+      haulTotal: haulQueue.length,
+      haulDelivered: 0,
+      materialsReady: isFree || haulQueue.length === 0,
       status: isFree ? 'active' : 'building',
       progress: isFree ? 1 : 0,
       lastVisualStep: 0,
@@ -1462,12 +1699,74 @@ window.FoxSim = (function () {
     const wh = findNearestBuilding(
       fox.x,
       fox.z,
-      (b) => b.type === 'warehouse' && (!isTwoPlayerVersus() || b.owner === fox.owner),
+      (b) => b.type === 'warehouse' && b.status === 'active' && (!isTwoPlayerVersus() || b.owner === fox.owner),
       fox
     );
-    if (wh) return { x: wh.wx, z: wh.wz };
+    if (wh) return { x: wh.wx, z: wh.wz, buildingId: wh.id };
+    return null; // 沒有蓋好物資倉庫前不可存放新物資！
+  }
+
+  function getMaterialSourcePoint(fox, source) {
+    if (source === 'initial') {
+      const z = getInitialSupplyZone(fox.owner);
+      if (z) return { x: z.wx, z: z.wz, label: '初始物資放置區' };
+    }
+    const wh = findNearestBuilding(
+      fox.x,
+      fox.z,
+      (b) => b.type === 'warehouse' && b.status === 'active' && (!isTwoPlayerVersus() || b.owner === fox.owner),
+      fox
+    );
+    if (wh) return { x: wh.wx, z: wh.wz, label: '物資倉庫' };
+    const zFallback = getInitialSupplyZone(fox.owner);
+    if (zFallback) return { x: zFallback.wx, z: zFallback.wz, label: '初始物資放置區' };
     const homeTile = fox.owner === 2 && island.p2HubTile ? island.p2HubTile : island.hubTile;
-    return { x: homeTile.wx, z: homeTile.wz };
+    return { x: homeTile.wx, z: homeTile.wz, label: '營地' };
+  }
+
+  // 狐狸防重疊排斥：確保任何兩隻狐狸不會疊在一起，同時絕不把狐狸推出可通行陸地或橋樑護欄
+  function resolveFoxSeparation() {
+    if (!state || !island || state.foxes.length < 2) return;
+    const minDist = 0.48;
+    const foxes = state.foxes;
+    for (let i = 0; i < foxes.length; i++) {
+      for (let j = i + 1; j < foxes.length; j++) {
+        const a = foxes[i];
+        const b = foxes[j];
+        let dx = a.x - b.x;
+        let dz = a.z - b.z;
+        let dist = Math.hypot(dx, dz);
+        if (dist >= minDist) continue;
+        if (dist < 0.001) {
+          const ang = ((a.id * 1.618 + b.id * 2.399) % (Math.PI * 2));
+          dx = Math.cos(ang);
+          dz = Math.sin(ang);
+          dist = 1;
+        }
+        const push = (minDist - dist) * 0.52;
+        const ux = dx / dist;
+        const uz = dz / dist;
+
+        const tryNudge = (f, nx, nz) => {
+          const fromT = worldToTile(f.x, f.z);
+          const toT = worldToTile(nx, nz);
+          if (!toT || !isWalkableTile(toT)) return;
+          if (fromT && fromT.key !== toT.key) {
+            if (Math.abs(fromT.gx - toT.gx) + Math.abs(fromT.gz - toT.gz) !== 1 || !canStepBetween(fromT, toT)) return;
+          }
+          f.x = nx;
+          f.z = nz;
+          if (toT.terrain === 'river' && hasActiveBridgeOnTile(toT)) {
+            f.y = 0.36;
+          } else {
+            f.y = Math.max(0.18, island.sampleTerrain(f.x, f.z).height);
+          }
+        };
+
+        tryNudge(a, a.x + ux * push, a.z + uz * push);
+        tryNudge(b, b.x - ux * push, b.z - uz * push);
+      }
+    }
   }
 
   function updateFoxes(dt) {
@@ -1525,8 +1824,67 @@ window.FoxSim = (function () {
         }
         const def = window.GAME_CONFIG.BUILDINGS[b.type];
 
-        // 施工中或拆除中（橋樑允許站在河岸相鄰格施工）
+        // 施工中或拆除中（施工前需先去初始放置區或倉庫搬材料，搬完才開始動工；橋樑允許站在河岸相鄰格施工）
         if (b.status === 'building' || b.status === 'demolishing') {
+          if (b.status === 'building' && b.materialsReady === false && Array.isArray(b.haulQueue) && b.haulQueue.length) {
+            // 釋放已經離職、休息中或死亡狐狸認領的搬運單，避免卡死
+            for (const trip of b.haulQueue) {
+              if (!trip.delivered && trip.claimedBy != null) {
+                const holder = state.foxes.find((f) => f.id === trip.claimedBy);
+                if (!holder || holder.jobBuildingId !== b.id || holder.state === 'resting') {
+                  trip.claimedBy = null;
+                }
+              }
+            }
+
+            let myTrip = b.haulQueue.find((t) => !t.delivered && t.claimedBy === fox.id);
+            if (!myTrip) {
+              myTrip = b.haulQueue.find((t) => !t.delivered && t.claimedBy == null);
+              if (myTrip) {
+                myTrip.claimedBy = fox.id;
+                fox.state = 'haul_to_source';
+              }
+            }
+
+            if (myTrip) {
+              if (fox.state === 'haul_to_site') {
+                const mvSite = moveFoxToward(fox, b.wx, b.wz, dt, moveSpeed, true);
+                if (mvSite === 'arrived') {
+                  myTrip.delivered = true;
+                  myTrip.claimedBy = null;
+                  fox.carrying = 0;
+                  fox.carryType = null;
+                  fox.energy = Math.max(0, fox.energy - 3.5);
+                  b.haulDelivered = b.haulQueue.filter((t) => t.delivered).length;
+                  if (b.haulDelivered >= b.haulQueue.length) {
+                    b.materialsReady = true;
+                  }
+                  fox.state = 'idle';
+                  notifyDirty();
+                } else if (mvSite === 'blocked') {
+                  wanderAround(fox, fox.x, fox.z, dt, moveSpeed * 0.5);
+                }
+                continue;
+              } else {
+                fox.state = 'haul_to_source';
+                const src = getMaterialSourcePoint(fox, myTrip.source);
+                const mvSrc = moveFoxToward(fox, src.x, src.z, dt, moveSpeed, true);
+                if (mvSrc === 'arrived') {
+                  fox.carrying = myTrip.amount || 6;
+                  fox.carryType = 'wood';
+                  fox.state = 'haul_to_site';
+                } else if (mvSrc === 'blocked') {
+                  wanderAround(fox, fox.x, fox.z, dt, moveSpeed * 0.5);
+                }
+                continue;
+              }
+            } else {
+              // 所有搬運趟次都已有人在搬，其他施工狐狸先到工地旁待命
+              moveFoxToward(fox, b.wx, b.wz, dt, moveSpeed, true);
+              continue;
+            }
+          }
+
           const mv = moveFoxToward(fox, b.wx, b.wz, dt, moveSpeed, true);
           if (mv === 'arrived') {
             fox.isMoving = false;
@@ -1612,21 +1970,25 @@ window.FoxSim = (function () {
 
           if (fox.state === 'toWarehouse') {
             const dp = getTeamDropPoint(fox);
+            if (!dp || !canStoreNewResource(fox.owner)) {
+              fox.isMoving = false;
+              wanderAround(fox, b.wx, b.wz, dt, moveSpeed * 0.4);
+              continue;
+            }
             const mvWh = moveFoxToward(fox, dp.x, dp.z, dt, moveSpeed, true);
             if (mvWh === 'arrived') {
               if (fox.carrying > 0 && fox.carryType) {
-                addResource(fox.carryType, fox.carrying, fox.owner);
+                const stored = addResource(fox.carryType, fox.carrying, fox.owner);
+                fox.carrying = Math.max(0, fox.carrying - stored);
+                if (fox.carrying <= 0) fox.carryType = null;
               }
-              fox.carrying = 0;
-              fox.carryType = null;
-              fox.energy = Math.max(0, fox.energy - 5);
-              fox.state = 'idle';
+              if (fox.carrying <= 0) {
+                fox.energy = Math.max(0, fox.energy - 5);
+                fox.state = 'idle';
+              }
               notifyDirty();
             } else if (mvWh === 'blocked') {
-              if (fox.carrying > 0 && fox.carryType) addResource(fox.carryType, fox.carrying, fox.owner);
-              fox.carrying = 0;
-              fox.carryType = null;
-              fox.state = 'idle';
+              wanderAround(fox, fox.x, fox.z, dt, moveSpeed * 0.4);
             }
             continue;
           }
@@ -1656,6 +2018,10 @@ window.FoxSim = (function () {
                 b.farmGrowDays = 0;
                 b.farmStage = isRightSeason ? 'growing' : 'waiting_season';
               } else if (b.farmStage === 'harvesting') {
+                if (!canStoreNewResource(fox.owner)) {
+                  b.farmProgress = 1; // 倉庫滿或尚未蓋倉庫時先保留熟果不浪費
+                  continue;
+                }
                 const baseYield = meta ? meta.farmYield : def.yieldPerTrip;
                 fox.carrying = Math.max(8, Math.round(baseYield));
                 fox.carryType = 'food';
@@ -1753,11 +2119,13 @@ window.FoxSim = (function () {
               }
             }
 
-            const matureTree = findNearestResourceInZone(zcx, zcz, ['tree'], zRad, fox);
-            if (matureTree) {
-              fox.targetResId = matureTree.id;
-              fox.state = 'toResource';
-              continue;
+            if (canStoreNewResource(fox.owner)) {
+              const matureTree = findNearestResourceInZone(zcx, zcz, ['tree'], zRad, fox);
+              if (matureTree) {
+                fox.targetResId = matureTree.id;
+                fox.state = 'toResource';
+                continue;
+              }
             }
 
             if (needMoreTrees) {
@@ -1776,6 +2144,11 @@ window.FoxSim = (function () {
         }
 
         if (fox.state === 'idle') {
+          // 必須先有物資倉庫且倉庫未滿，才可開始採集或生產物資！
+          if (!canStoreNewResource(fox.owner)) {
+            wanderAround(fox, b.wx, b.wz, dt, moveSpeed * 0.45);
+            continue;
+          }
           if (def.resourceTypes || def.resourceType) {
             const types = def.resourceTypes || [def.resourceType];
             const zcx = typeof b.gatherCenterX === 'number' ? b.gatherCenterX : b.wx;
@@ -1817,6 +2190,10 @@ window.FoxSim = (function () {
           fox.energy = Math.max(0, fox.energy - dt * 5.2);
           fox.workTimer -= dt;
           if (fox.workTimer <= 0) {
+            if (!canStoreNewResource(fox.owner)) {
+              fox.state = 'idle';
+              continue;
+            }
             let yieldAmt = def.yieldPerTrip;
             let carryType = def.produces;
 
@@ -1852,22 +2229,12 @@ window.FoxSim = (function () {
               const szCfg = window.GAME_CONFIG.ORCHARD_SIZES.find((s) => s.size === (b.areaSize || 1)) || { yieldMult: 1 };
               yieldAmt = Math.round(def.yieldPerTrip * szCfg.yieldMult);
             } else if (b.type === 'windmill') {
-              const rBucket = getResBucket(fox.owner);
-              if (rBucket.food >= 2) {
-                rBucket.food -= 2;
-                yieldAmt = 4;
-              } else {
-                yieldAmt = 2;
-              }
+              const ate = consumeOneResource('food', 2, fox.owner);
+              yieldAmt = ate >= 2 ? 4 : 2;
               carryType = 'flour';
             } else if (b.type === 'kitchen') {
-              const rBucket = getResBucket(fox.owner);
-              if ((rBucket.flour || 0) >= 1) {
-                rBucket.flour -= 1;
-                yieldAmt = 5;
-              } else {
-                yieldAmt = 3;
-              }
+              const ateFlour = consumeOneResource('flour', 1, fox.owner);
+              yieldAmt = ateFlour >= 1 ? 5 : 3;
               carryType = 'food';
             }
 
@@ -1877,25 +2244,28 @@ window.FoxSim = (function () {
           }
         } else if (fox.state === 'toWarehouse') {
           const dp = getTeamDropPoint(fox);
+          if (!dp || !canStoreNewResource(fox.owner)) {
+            fox.isMoving = false;
+            wanderAround(fox, b.wx, b.wz, dt, moveSpeed * 0.4);
+            continue;
+          }
           const mv = moveFoxToward(fox, dp.x, dp.z, dt, moveSpeed, true);
           if (mv === 'arrived') {
             if (fox.carrying > 0 && fox.carryType) {
               const stored = addResource(fox.carryType, fox.carrying, fox.owner);
-              if (stored < fox.carrying) {
+              fox.carrying = Math.max(0, fox.carrying - stored);
+              if (fox.carrying <= 0) fox.carryType = null;
+              if (stored === 0) {
                 toast('📦 倉庫已滿！請建造或升級物資倉庫。');
               }
             }
-            fox.carrying = 0;
-            fox.carryType = null;
-            fox.energy = Math.max(0, fox.energy - 6);
-            fox.state = 'idle';
+            if (fox.carrying <= 0) {
+              fox.energy = Math.max(0, fox.energy - 6);
+              fox.state = 'idle';
+            }
             notifyDirty();
           } else if (mv === 'blocked') {
-            // 若回倉庫被河擋住，原地先入庫避免卡死
-            if (fox.carrying > 0 && fox.carryType) addResource(fox.carryType, fox.carrying, fox.owner);
-            fox.carrying = 0;
-            fox.carryType = null;
-            fox.state = 'idle';
+            wanderAround(fox, fox.x, fox.z, dt, moveSpeed * 0.4);
           }
         }
       } else {
@@ -1903,6 +2273,9 @@ window.FoxSim = (function () {
         wanderAround(fox, home.wx, home.wz, dt, moveSpeed * 0.65);
       }
     }
+
+    // 防止任何兩隻狐狸重疊在一起
+    resolveFoxSeparation();
   }
 
   function wanderAround(fox, cx, cz, dt, speed) {
@@ -2033,15 +2406,10 @@ window.FoxSim = (function () {
 
     for (const fox of state.foxes) {
       const own = fox.owner || 1;
-      const rBucket = getResBucket(own);
+      const dispRes = getDisplayResources(own);
       const teamB = isTwoPlayerVersus() ? activeB.filter((b) => b.owner === own) : activeB;
       const campfires = teamB.filter((b) => b.type === 'campfire').length;
-      const swings = teamB.filter((b) => b.type === 'swing').length;
-      const gardens = teamB.filter((b) => b.type === 'garden').length;
-      const stoneHouses = teamB.filter((b) => b.type === 'house_stone').length;
-      const hospitals = teamB.filter((b) => b.type === 'hospital').length;
-      const staffedKitchens = teamB.filter((b) => b.type === 'kitchen' && getWorkersOf(b.id).length > 0).length;
-      const hasFlourVariety = (rBucket.flour || 0) > 0;
+      const hasFlourVariety = (dispRes.flour || 0) > 0;
       const med = getMedicalStats(own);
 
       fox.age += 1;
@@ -2059,13 +2427,12 @@ window.FoxSim = (function () {
       }
 
       const foodNeed = state.seasonIdx === 3 ? Math.round(2 * diffCfg.winterHungerMult) : 2;
+      const ateAmt = consumeOneResource('food', foodNeed, own);
       let ateWell = false;
-      if (rBucket.food >= foodNeed) {
-        rBucket.food -= foodNeed;
+      if (ateAmt >= foodNeed) {
         fox.hunger = Math.min(100, fox.hunger + 22);
         ateWell = true;
-      } else if (rBucket.food > 0) {
-        rBucket.food = 0;
+      } else if (ateAmt > 0) {
         fox.hunger = Math.max(0, fox.hunger - 12);
       } else {
         fox.hunger = Math.max(0, fox.hunger - 28);
@@ -2401,7 +2768,18 @@ window.FoxSim = (function () {
       }
 
       if (!state.resources.flour) state.resources.flour = 0;
+      if (!Array.isArray(state.initialSupplies)) state.initialSupplies = [];
       if (!state.discoveredSeeds) state.discoveredSeeds = window.GAME_CONFIG.SEASONAL_PLANTS.spring.map((p) => p.id);
+
+      for (const z of state.initialSupplies) {
+        if (!z.exhausted) {
+          const t = island.tileMap.get(`${z.gx},${z.gz}`);
+          if (t) {
+            t.supplyZoneId = z.id;
+            t.buildable = false;
+          }
+        }
+      }
 
       for (const b of state.buildings) {
         if (!b.status) b.status = 'active';
@@ -2435,6 +2813,7 @@ window.FoxSim = (function () {
       recalcFoxHappiness();
       window.Scene3D.applySeason(state.seasonIdx);
       window.Scene3D.buildIsland(island);
+      if (window.Scene3D.syncInitialSupplies) window.Scene3D.syncInitialSupplies(state.initialSupplies);
       for (const b of state.buildings) window.Scene3D.addOrUpdateBuildingMesh(b);
       window.Scene3D.syncFoxes(state.foxes);
       log(`💾 已讀取存檔（第 ${state.day} 天）！`, 'good');
@@ -2612,10 +2991,22 @@ window.FoxSim = (function () {
     // 同步格子佔用與建築 3D 模型
     for (const t of island.tiles) {
       t.buildingId = null;
+      t.supplyZoneId = null;
       if (!t.resourceId) {
         t.buildable = t.terrain === 'grass' || t.terrain === 'sand';
       }
     }
+    if (!Array.isArray(state.initialSupplies)) state.initialSupplies = [];
+    for (const z of state.initialSupplies) {
+      if (!z.exhausted) {
+        const t = island.tileMap.get(`${z.gx},${z.gz}`);
+        if (t) {
+          t.supplyZoneId = z.id;
+          t.buildable = false;
+        }
+      }
+    }
+    if (window.Scene3D.syncInitialSupplies) window.Scene3D.syncInitialSupplies(state.initialSupplies);
     const seenIds = new Set();
     for (const b of state.buildings) {
       seenIds.add(b.id);
@@ -2737,6 +3128,11 @@ window.FoxSim = (function () {
     isTwoPlayerVersus,
     setActivePlayer,
     getResBucket,
+    getDisplayResources,
+    getInitialSupplyZone,
+    getInitialSupplyTotal,
+    getWarehouseStored,
+    canStoreNewResource,
     getPlayerScore,
     getTotalStored,
     getStorageCapacity,

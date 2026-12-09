@@ -2,6 +2,9 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#77c6d8" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -9,10 +12,35 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Foxylinders" />
   <title>Foxylinders｜狐狸孤島求生</title>
-  <link rel="manifest" href="manifest.json" />
-  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=1.7.0" />
+  <link rel="manifest" href="manifest.json?v=1.8.0" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=1.8.0" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1.8.0" />
+  <link rel="stylesheet" href="style.css?v=1.8.0" />
+  <script>
+    (function () {
+      var APP_VER = '1.8.0';
+      try {
+        var prev = localStorage.getItem('foxylinders_app_version');
+        if (prev !== APP_VER) {
+          localStorage.setItem('foxylinders_app_version', APP_VER);
+          if (window.caches && caches.keys) {
+            caches.keys().then(function (keys) {
+              keys.forEach(function (k) { caches.delete(k); });
+            });
+          }
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              regs.forEach(function (r) { r.unregister(); });
+            });
+          }
+          if (prev && location.search.indexOf('v=' + APP_VER) === -1) {
+            var sep = location.search ? '&' : '?';
+            location.replace(location.pathname + location.search + sep + 'v=' + APP_VER + location.hash);
+          }
+        }
+      } catch (e) {}
+    })();
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 </head>
 <body>
@@ -22,7 +50,7 @@
   <!-- 開局主選單 -->
   <div id="start-screen" class="overlay-screen">
     <div class="start-card">
-      <div class="brand-badge">🦊 3D 四季孤島求生模擬 · v1.7.0</div>
+      <div class="brand-badge">🦊 3D 四季孤島求生模擬 · v1.8.0</div>
       <h1 class="game-title">Foxylinders</h1>
       <p class="game-subtitle">從零建築荒島起步！設採集範圍、架橋過河、蓋屋建醫院，撐過春夏秋冬！</p>
 
@@ -160,14 +188,14 @@
         <div class="res-item" title="鐵礦（採礦洞採集）"><span>⛓️</span><strong id="res-iron">0</strong></div>
         <div class="res-item" title="銅礦（採礦洞採集）"><span>🟠</span><strong id="res-copper">0</strong></div>
         <div class="res-item" title="黏土（黏土場採集）"><span>🧱</span><strong id="res-clay">0</strong></div>
-        <div class="res-item storage-item" title="倉庫總儲存容量（建造或升級倉庫可增加）">
-          <span>📦</span><strong id="res-storage">0/160</strong>
+        <div class="res-item storage-item" title="倉庫總儲存容量（需先蓋好物資倉庫才能採集與儲存新物資，初始物資放置區僅供領取）">
+          <span>📦</span><strong id="res-storage">0/0</strong>
         </div>
       </div>
 
       <div class="hud-group colony-bar">
-        <button id="btn-open-foxes" class="stat-btn" type="button" title="查看所有狐狸名單（人口 / 房屋床位上限）">
-          🦊 <strong id="hud-pop">5</strong>/<span id="hud-housing">0</span>
+        <button id="btn-open-foxes" class="stat-btn" type="button" title="查看目前所有狐狸名單">
+          🦊 <strong id="hud-pop">5</strong>
         </button>
         <div class="stat-pill" title="全島平均幸福度（幸福度高＋吃飽會延長壽命）">
           😊 <strong id="hud-happy">80%</strong>
@@ -308,11 +336,11 @@
   <div id="toast-container"></div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="js/config.js?v=1.7.0"></script>
-  <script src="js/island.js?v=1.7.0"></script>
-  <script src="js/scene3d.js?v=1.7.0"></script>
-  <script src="js/sim.js?v=1.7.0"></script>
-  <script src="js/net.js?v=1.7.0"></script>
-  <script src="js/main.js?v=1.7.0"></script>
+  <script src="js/config.js?v=1.8.0"></script>
+  <script src="js/island.js?v=1.8.0"></script>
+  <script src="js/scene3d.js?v=1.8.0"></script>
+  <script src="js/sim.js?v=1.8.0"></script>
+  <script src="js/net.js?v=1.8.0"></script>
+  <script src="js/main.js?v=1.8.0"></script>
 </body>
 </html>

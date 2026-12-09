@@ -4,6 +4,7 @@ window.GAME_CONFIG = {
   DAYS_PER_YEAR: 120,
   DAYS_PER_SEASON: 30, // 一年 120 天，分四季（每季 30 天 = 1 個月）
   DAYS_PER_MONTH: 30,
+  INITIAL_SUPPLY_CAP: 160,
   SECONDS_PER_DAY: 60, // 1x 速度下 60 秒（1 分鐘）為一天，搭配 x2/x4/x8/x16 倍速
 
   SEASONS: [
@@ -92,7 +93,7 @@ window.GAME_CONFIG = {
   DIFFICULTIES: {
     easy: {
       label: '簡單',
-      startResources: { food: 60, flour: 4, wood: 56, stone: 26, iron: 6, copper: 6, clay: 18 },
+      startResources: { food: 50, flour: 4, wood: 50, stone: 24, iron: 6, copper: 6, clay: 16 },
       winterHungerMult: 1.1
     },
     normal: {
@@ -288,7 +289,7 @@ window.GAME_CONFIG = {
       id: 'warehouse',
       name: '物資倉庫',
       icon: '📦',
-      desc: '存放狐狸採集回來的物資，建造或升級可大幅增加物資儲存上限。',
+      desc: '存放狐狸採集回來的新物資！初始物資放置區只能領取、不能存放，必須先蓋好倉庫才能繼續採集與儲存物資。',
       cost: { wood: 12, stone: 6 },
       buildTime: 9,
       demolishTime: 6,
@@ -407,11 +408,13 @@ window.GAME_CONFIG = {
       id: 'hospital',
       name: '孤島醫院',
       icon: '🏨',
-      desc: '★ 大型醫療設施：派駐多名醫護狐狸全面守護全島健康，強效治癒重症並固定提升整體幸福值 +6%！',
+      desc: '★ 大型醫療設施（佔地 2×1，可按 R 旋轉）：派駐多名醫護狐狸全面守護全島健康，強效治癒重症並固定提升整體幸福值 +6%！',
       cost: { wood: 20, stone: 16, iron: 6, clay: 10 },
       buildTime: 12,
       demolishTime: 6,
       maxWorkers: 3,
+      footprintW: 2,
+      footprintH: 1,
       healPower: 48,
       sickProtect: 0.9,
       happinessBonus: 6,
@@ -480,7 +483,7 @@ window.GAME_CONFIG = {
       id: 'kitchen',
       name: '狐狸廚房',
       icon: '🍳',
-      desc: '★ 幸福設施：分派狐狸煮飯與烘焙麵粉，有人值班時固定提升整體幸福值 +8%！',
+      desc: '★ 室外幸福廚房（圍欄單一出口，內含大鍋子與廚房櫃子）：分派狐狸烹飪與烘焙，有人值班時固定提升整體幸福值 +8%！',
       cost: { wood: 12, stone: 6, clay: 4 },
       buildTime: 8,
       demolishTime: 5,

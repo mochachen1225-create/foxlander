@@ -2,7 +2,7 @@
 window.Scene3D = (function () {
   let scene, camera, renderer, raycaster;
   let dirLight, hemiLight, ambientLight;
-  let oceanMesh, terrainMesh, islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, foxGroup, particleSystem;
+  let oceanMesh, terrainMesh, islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, supplyGroup, foxGroup, particleSystem;
   let ghostMesh = null;
   let rangeIndicator = null;
   let ghostBuildingType = null;
@@ -28,6 +28,7 @@ window.Scene3D = (function () {
   const foliageMeshes = []; // { mesh, colorIndex }
   const resourceMeshes = new Map(); // resId -> Group
   const buildingMeshes = new Map(); // buildingId -> Group
+  const supplyMeshes = new Map(); // supplyId -> Group
   const foxMeshes = new Map(); // foxId -> Group
   const campfireLights = [];
   const windmillBlades = [];
@@ -126,8 +127,9 @@ window.Scene3D = (function () {
     batchPreviewGroup = new THREE.Group();
     resourceGroup = new THREE.Group();
     buildingGroup = new THREE.Group();
+    supplyGroup = new THREE.Group();
     foxGroup = new THREE.Group();
-    scene.add(islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, foxGroup);
+    scene.add(islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, supplyGroup, foxGroup);
 
     createSeasonalParticles();
     createSkyCelestials();
@@ -206,11 +208,13 @@ window.Scene3D = (function () {
     disposeGroup(batchPreviewGroup);
     disposeGroup(resourceGroup);
     disposeGroup(buildingGroup);
+    if (supplyGroup) disposeGroup(supplyGroup);
     disposeGroup(foxGroup);
     terrainMesh = null;
     foliageMeshes.length = 0;
     resourceMeshes.clear();
     buildingMeshes.clear();
+    supplyMeshes.clear();
     foxMeshes.clear();
     campfireLights.length = 0;
     windmillBlades.length = 0;
@@ -840,23 +844,105 @@ window.Scene3D = (function () {
         windmillBlades.push(hub);
       }
     } else if (type === 'kitchen') {
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.46, 0.66), creamMat);
-      base.position.y = 0.23;
-      base.castShadow = true;
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.34, 4), roofMat);
-      roof.rotation.y = Math.PI / 4;
-      roof.position.y = 0.62;
-      roof.castShadow = true;
-      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.14), stoneMat);
-      chimney.position.set(0.22, 0.68, -0.15);
-      const pot = new THREE.Mesh(new THREE.SphereGeometry(0.12, 7, 6), new THREE.MeshStandardMaterial({ color: 0x3b3532, roughness: 0.5 }));
-      pot.position.set(-0.24, 0.14, 0.36);
+      // 室外開放式狐狸廚房：石磚地坪＋木頭圍欄（前方中央留一個出口）＋爐灶大鍋＋木頭廚櫃＋備料切菜桌
+      const floorMat = new THREE.MeshStandardMaterial({ color: 0xd9c7a8, roughness: 0.92, flatShading: true });
+      const tileAccentMat = new THREE.MeshStandardMaterial({ color: 0xc2ab87, roughness: 0.9, flatShading: true });
+      const ironMat = new THREE.MeshStandardMaterial({ color: 0x363230, roughness: 0.45, metalness: 0.35, flatShading: true });
+      const soupMat = new THREE.MeshStandardMaterial({ color: 0xf4a236, roughness: 0.35, emissive: 0x8a4208, emissiveIntensity: 0.25 });
+      const ceramicMat = new THREE.MeshStandardMaterial({ color: 0xf7f2e7, roughness: 0.4, flatShading: true });
+      const cabinetMat = new THREE.MeshStandardMaterial({ color: 0x8f5d38, roughness: 0.82, flatShading: true });
+
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.92), floorMat);
+      floor.position.y = 0.03;
+      floor.receiveShadow = true;
+      grp.add(floor);
+
+      // 石板格紋點綴
+      for (const [tx, tz] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.2], [0.22, 0.2]]) {
+        const stTile = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.015, 0.26), tileAccentMat);
+        stTile.position.set(tx, 0.065, tz);
+        grp.add(stTile);
+      }
+
+      // 圍欄柱子與橫桿（後、左、右完整圍住；前方左右各留短欄，中央留出口）
+      const postGeo = new THREE.BoxGeometry(0.055, 0.28, 0.055);
+      const posts = [
+        [-0.43, -0.43], [0, -0.43], [0.43, -0.43],
+        [-0.43, 0], [0.43, 0],
+        [-0.43, 0.43], [-0.17, 0.43], [0.17, 0.43], [0.43, 0.43]
+      ];
+      for (const [px, pz] of posts) {
+        const p = new THREE.Mesh(postGeo, darkWood);
+        p.position.set(px, 0.17, pz);
+        p.castShadow = true;
+        grp.add(p);
+      }
+      // 橫向圍欄（兩層木條）
+      for (const ry of [0.13, 0.24]) {
+        const backRail = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.035, 0.03), woodMat);
+        backRail.position.set(0, ry, -0.43);
+        const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.86), woodMat);
+        leftRail.position.set(-0.43, ry, 0);
+        const rightRail = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.86), woodMat);
+        rightRail.position.set(0.43, ry, 0);
+        // 前方左段與右段欄杆（中間 -0.17 ~ +0.17 為出口！）
+        const frontL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.035, 0.03), woodMat);
+        frontL.position.set(-0.3, ry, 0.43);
+        const frontR = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.035, 0.03), woodMat);
+        frontR.position.set(0.3, ry, 0.43);
+        grp.add(backRail, leftRail, rightRail, frontL, frontR);
+      }
+
+      // 入口門柱頂飾與門檻石
+      const stepStone = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.14), stoneMat);
+      stepStone.position.set(0, 0.045, 0.44);
+      grp.add(stepStone);
+
+      // 左後方：石造爐灶＋柴火＋鐵製大煮鍋＋湯料＋木勺
+      const stove = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 0.16, 7), stoneMat);
+      stove.position.set(-0.22, 0.14, -0.18);
+      stove.castShadow = true;
       const fire = new THREE.Mesh(
-        new THREE.ConeGeometry(0.08, 0.16, 5),
-        new THREE.MeshStandardMaterial({ color: 0xff8f2b, emissive: 0xff5a1f, emissiveIntensity: 0.85 })
+        new THREE.ConeGeometry(0.09, 0.14, 5),
+        new THREE.MeshStandardMaterial({ color: 0xff8f2b, emissive: 0xff5a1f, emissiveIntensity: 0.9 })
       );
-      fire.position.set(-0.24, 0.08, 0.36);
-      grp.add(base, roof, chimney, pot, fire);
+      fire.position.set(-0.22, 0.17, -0.18);
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.13, 8), ironMat);
+      pot.position.set(-0.22, 0.27, -0.18);
+      pot.castShadow = true;
+      const soup = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.02, 8), soupMat);
+      soup.position.set(-0.22, 0.335, -0.18);
+      const ladle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.2, 4), woodMat);
+      ladle.position.set(-0.18, 0.38, -0.15);
+      ladle.rotation.z = -0.45;
+      grp.add(stove, fire, pot, soup, ladle);
+
+      // 右後方：木頭廚房櫃子（上下櫃體＋頂部層架＋碗盤＋調味罐）
+      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.18), cabinetMat);
+      cabinet.position.set(0.2, 0.25, -0.26);
+      cabinet.castShadow = true;
+      const cabTop = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.04, 0.21), darkWood);
+      cabTop.position.set(0.2, 0.45, -0.26);
+      const bowl1 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.035, 0.04, 6), ceramicMat);
+      bowl1.position.set(0.13, 0.49, -0.26);
+      const jar1 = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.07, 6), roofOrange);
+      jar1.position.set(0.24, 0.505, -0.25);
+      const jar2 = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.06, 6), new THREE.MeshStandardMaterial({ color: 0x52b788 }));
+      jar2.position.set(0.31, 0.5, -0.27);
+      grp.add(cabinet, cabTop, bowl1, jar1, jar2);
+
+      // 右側：備料長桌＋砧板＋麵包與小平底鍋
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.34), woodMat);
+      counter.position.set(0.26, 0.17, 0.12);
+      counter.castShadow = true;
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.15), creamMat);
+      board.position.set(0.26, 0.29, 0.08);
+      const bread = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), new THREE.MeshStandardMaterial({ color: 0xd98a36, roughness: 0.7 }));
+      bread.scale.set(1.1, 0.7, 1.3);
+      bread.position.set(0.26, 0.315, 0.22);
+      const smallPan = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.045, 0.025, 7), ironMat);
+      smallPan.position.set(0.26, 0.305, 0.07);
+      grp.add(counter, board, bread, smallPan);
     } else if (type === 'swing') {
       // 可愛木頭盪鞦韆
       const postGeo = new THREE.BoxGeometry(0.06, 0.68, 0.06);
@@ -1187,22 +1273,51 @@ window.Scene3D = (function () {
       crossV.position.set(0, 0.74, 0.28);
       grp.add(body, roof, crossH, crossV);
     } else if (type === 'hospital') {
-      // 孤島醫院（雙層大型醫療中心＋大型紅十字）
+      // 孤島醫院（佔地 2×1：雙開間雙層大型醫療中心＋門廊＋對稱暖光窗＋屋頂紅十字看板）
       const whiteWall = new THREE.MeshStandardMaterial({ color: 0xfafcff, roughness: 0.72, flatShading: true });
       const redCross = new THREE.MeshStandardMaterial({ color: 0xe63946, emissive: 0x801018, emissiveIntensity: 0.25, flatShading: true });
       const blueTrim = new THREE.MeshStandardMaterial({ color: 0x2f7ea3, roughness: 0.65, flatShading: true });
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.86, 0.88), whiteWall);
-      base.position.y = 0.45;
+      const winMat = new THREE.MeshStandardMaterial({ color: 0xdff5ff, emissive: 0x7bc9e8, emissiveIntensity: 0.35, roughness: 0.3 });
+
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.08, 0.9), stoneMat);
+      plinth.position.y = 0.04;
+      plinth.receiveShadow = true;
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.82, 0.78), whiteWall);
+      base.position.y = 0.49;
       base.castShadow = true;
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.92), blueTrim);
-      trim.position.y = 0.92;
-      const signPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.1), whiteWall);
-      signPad.position.set(0, 1.18, 0);
-      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.14), redCross);
-      crossH.position.set(0, 1.18, 0);
-      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.32, 0.14), redCross);
-      crossV.position.set(0, 1.18, 0);
-      grp.add(base, trim, signPad, crossH, crossV);
+      base.receiveShadow = true;
+
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.12, 0.84), blueTrim);
+      trim.position.y = 0.94;
+      trim.castShadow = true;
+
+      // 中央入口雨遮與雙開玻璃門
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.24), blueTrim);
+      canopy.position.set(0, 0.42, 0.46);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.05), winMat);
+      door.position.set(0, 0.25, 0.39);
+      grp.add(plinth, base, trim, canopy, door);
+
+      // 左右病房兩層對稱窗戶
+      for (const wx of [-0.62, -0.34, 0.34, 0.62]) {
+        for (const wy of [0.32, 0.66]) {
+          const wFront = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 0.04), winMat);
+          wFront.position.set(wx, wy, 0.39);
+          const wBack = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 0.04), winMat);
+          wBack.position.set(wx, wy, -0.39);
+          grp.add(wFront, wBack);
+        }
+      }
+
+      // 屋頂大型紅十字看板
+      const signPad = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.44, 0.1), whiteWall);
+      signPad.position.set(0, 1.22, 0);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.14), redCross);
+      crossH.position.set(0, 1.22, 0);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.34, 0.14), redCross);
+      crossV.position.set(0, 1.22, 0);
+      grp.add(signPad, crossH, crossV);
     }
 
     // 雙人模式隊伍小旗標（P1 橘紅 / P2 天藍）
@@ -1265,6 +1380,94 @@ window.Scene3D = (function () {
     if (m) {
       buildingGroup.remove(m);
       buildingMeshes.delete(id);
+    }
+  }
+
+  // 初始物資放置區 3D 模型（木棧板＋貨箱＋木柴＋石堆＋糧桶，隨剩餘比例縮減，用完移除）
+  function createInitialSupplyVisual(zone) {
+    const grp = new THREE.Group();
+    const palletMat = new THREE.MeshStandardMaterial({ color: 0xa67c52, roughness: 0.9, flatShading: true });
+    const darkWood = new THREE.MeshStandardMaterial({ color: 0x634329, roughness: 0.9, flatShading: true });
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0xd19c5a, roughness: 0.82, flatShading: true });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8f8c84, roughness: 0.9, flatShading: true });
+    const clothMat = new THREE.MeshStandardMaterial({ color: 0xe76f51, roughness: 0.85, flatShading: true });
+
+    // 木棧板與四角定位木樁
+    const pallet = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 0.9), palletMat);
+    pallet.position.y = 0.03;
+    pallet.receiveShadow = true;
+    grp.add(pallet);
+
+    for (const [px, pz] of [[-0.41, -0.41], [0.41, -0.41], [-0.41, 0.41], [0.41, 0.41]]) {
+      const stake = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.05), darkWood);
+      stake.position.set(px, 0.09, pz);
+      grp.add(stake);
+    }
+
+    const res = zone.resources || {};
+    const total = (res.food || 0) + (res.flour || 0) + (res.wood || 0) + (res.stone || 0) + (res.iron || 0) + (res.copper || 0) + (res.clay || 0);
+    const ratio = Math.max(0.15, Math.min(1, total / (zone.capacity || 160)));
+
+    // 食物木桶＋布蓋
+    if ((res.food || 0) + (res.flour || 0) > 0) {
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.12, 0.24 * Math.max(0.5, ratio), 7), crateMat);
+      barrel.position.set(-0.22, 0.06 + 0.12 * Math.max(0.5, ratio), 0.18);
+      barrel.castShadow = true;
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.03, 7), clothMat);
+      lid.position.set(-0.22, 0.06 + 0.24 * Math.max(0.5, ratio), 0.18);
+      grp.add(barrel, lid);
+    }
+
+    // 木材堆疊
+    if ((res.wood || 0) > 0) {
+      const logGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.4, 6);
+      const count = res.wood > 20 ? 3 : 2;
+      for (let i = 0; i < count; i++) {
+        const lg = new THREE.Mesh(logGeo, darkWood);
+        lg.rotation.z = Math.PI / 2;
+        lg.position.set(0.16, 0.11 + (i === 2 ? 0.08 : 0), -0.18 + (i === 1 ? 0.1 : i === 2 ? 0.05 : 0));
+        lg.castShadow = true;
+        grp.add(lg);
+      }
+    }
+
+    // 石材／礦石／黏土貨箱
+    if ((res.stone || 0) + (res.iron || 0) + (res.copper || 0) + (res.clay || 0) > 0) {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.26), crateMat);
+      crate.position.set(-0.18, 0.17, -0.18);
+      crate.castShadow = true;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.1, 0), stoneMat);
+      rock.position.set(0.2, 0.14, 0.2);
+      rock.castShadow = true;
+      grp.add(crate, rock);
+    }
+
+    return grp;
+  }
+
+  function syncInitialSupplies(supplies) {
+    if (!supplyGroup) return;
+    const list = Array.isArray(supplies) ? supplies : [];
+    const aliveIds = new Set();
+    for (const z of list) {
+      if (!z || z.exhausted) continue;
+      aliveIds.add(z.id);
+      const old = supplyMeshes.get(z.id);
+      if (old) supplyGroup.remove(old);
+      const mesh = createInitialSupplyVisual(z);
+      mesh.position.set(z.wx, z.height, z.wz);
+      mesh.traverse((child) => {
+        if (child.isMesh) child.userData = { kind: 'supply', supplyId: z.id };
+      });
+      mesh.userData = { kind: 'supply', supplyId: z.id };
+      supplyGroup.add(mesh);
+      supplyMeshes.set(z.id, mesh);
+    }
+    for (const [id, mesh] of supplyMeshes.entries()) {
+      if (!aliveIds.has(id)) {
+        supplyGroup.remove(mesh);
+        supplyMeshes.delete(id);
+      }
     }
   }
 
@@ -2077,6 +2280,7 @@ window.Scene3D = (function () {
     setResourceScale,
     addOrUpdateBuildingMesh,
     removeBuildingMesh,
+    syncInitialSupplies,
     syncFoxes,
     applySeason,
     applyTimeOfDay,

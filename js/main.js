@@ -742,12 +742,26 @@
 
       if (b.status === 'building' || b.status === 'demolishing') {
         const pct = Math.round((b.progress || 0) * 100);
-        const label = b.status === 'building' ? '🏗️ 建造進度' : '🧨 拆除進度';
-        const barColor = b.status === 'building' ? '#e46f2c' : '#c84b3e';
+        const hauling = b.status === 'building' && b.materialsReady === false && (b.haulTotal || 0) > 0;
+        const haulPct = hauling ? Math.round(((b.haulDelivered || 0) / b.haulTotal) * 100) : 100;
+        const hasInitSrc = hauling && Array.isArray(b.haulQueue) && b.haulQueue.some((t) => !t.delivered && t.source === 'initial');
+        const hasWhSrc = hauling && Array.isArray(b.haulQueue) && b.haulQueue.some((t) => !t.delivered && t.source === 'warehouse');
+        const srcText = hasInitSrc && hasWhSrc ? '初始物資放置區與物資倉庫' : hasInitSrc ? '初始物資放置區' : '物資倉庫';
+        const label = hauling
+          ? `🚚 搬運建材中（${b.haulDelivered || 0}/${b.haulTotal} 趟）`
+          : b.status === 'building'
+          ? '🏗️ 建造進度'
+          : '🧨 拆除進度';
+        const barColor = hauling ? '#d98a2b' : b.status === 'building' ? '#e46f2c' : '#c84b3e';
+        const shownPct = hauling ? haulPct : pct;
         html += `
-          <div class="info-row"><span>${label}</span><strong>${pct}%</strong></div>
-          <div class="bar-wrap"><div class="bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
-          <div style="font-size:11px;color:#7a614e;margin-bottom:8px">需要指派狐狸到現場動工，人越多越快完成！</div>
+          <div class="info-row"><span>${label}</span><strong>${shownPct}%</strong></div>
+          <div class="bar-wrap"><div class="bar-fill" style="width:${shownPct}%;background:${barColor}"></div></div>
+          <div style="font-size:11px;color:#7a614e;margin-bottom:8px">${
+            hauling
+              ? `狐狸正前往「${srcText}」搬運建材到工地，搬齊後即開始施工！`
+              : '需要指派狐狸到現場動工，人越多越快完成！'
+          }</div>
         `;
       } else if (def.isHouse) {
         const cap = window.FoxSim.getHouseCapacity(b);
@@ -1237,7 +1251,7 @@
       tpBar.classList.add('hidden');
     }
 
-    const rBucket = window.FoxSim.getResBucket(st.activePlayer);
+    const rBucket = window.FoxSim.getDisplayResources ? window.FoxSim.getDisplayResources(st.activePlayer) : window.FoxSim.getResBucket(st.activePlayer);
     $('res-food').textContent = rBucket.food;
     $('res-flour').textContent = rBucket.flour || 0;
     $('res-wood').textContent = rBucket.wood;
@@ -1248,15 +1262,26 @@
 
     const stored = window.FoxSim.getTotalStored(st.activePlayer);
     const cap = window.FoxSim.getStorageCapacity(st.activePlayer);
+    const initLeft = window.FoxSim.getInitialSupplyTotal ? window.FoxSim.getInitialSupplyTotal(st.activePlayer) : 0;
     const storEl = $('res-storage');
-    storEl.textContent = `${stored}/${cap}`;
-    storEl.classList.toggle('storage-full', stored >= cap);
+    if (cap <= 0) {
+      storEl.textContent = initLeft > 0 ? `0/0 (初始${initLeft})` : '0/0 (需倉庫)';
+      storEl.classList.add('storage-full');
+      if (storEl.parentElement) {
+        storEl.parentElement.title = `尚未建造物資倉庫！初始物資放置區尚餘 ${initLeft}（僅供領取，用完無法再放），請先建造「物資倉庫」才能採集與儲存新物資。`;
+      }
+    } else {
+      storEl.textContent = `${stored}/${cap}`;
+      storEl.classList.toggle('storage-full', stored >= cap);
+      if (storEl.parentElement) {
+        storEl.parentElement.title = `倉庫已存 ${stored}/${cap}${initLeft > 0 ? `（初始放置區尚餘 ${initLeft}）` : ''}；倉庫滿後狐狸將停止採集。`;
+      }
+    }
 
     const teamPop = window.FoxSim.isTwoPlayerVersus()
       ? st.foxes.filter((f) => f.owner === st.activePlayer).length
       : st.foxes.length;
     $('hud-pop').textContent = teamPop;
-    $('hud-housing').textContent = window.FoxSim.getHousingCapacity(window.FoxSim.isTwoPlayerVersus() ? st.activePlayer : null);
     $('hud-happy').textContent = `${window.FoxSim.getAverageHappiness(window.FoxSim.isTwoPlayerVersus() ? st.activePlayer : null)}%`;
   }
 
