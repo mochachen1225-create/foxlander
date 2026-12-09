@@ -1,17 +1,72 @@
 """
-Blender Headless Pure-Commercial Baker & GLB Exporter
------------------------------------------------------
-Takes a high-res vertex-colored .ply mesh from TRELLIS (MIT), decimates it to game-ready
-low-poly, auto-unwraps UVs, bakes vertex colors to an image texture via Cycles EMIT, and
-exports a clean matte .glb for Three.js (Fox Lander).
+Blender Headless Pure-Commercial Baker & GLB Exporter (Anti-Black-Bake Edition)
+-------------------------------------------------------------------------------
+Takes a high-res vertex-colored .ply mesh from TRELLIS (MIT), fixes normals, decimates it
+to game-ready low-poly, auto-unwraps UVs, bakes vertex colors to an image texture via
+Cycles EMIT (with Standard color management + auto black-bake detection & self-bake
+fallback), and exports a clean matte .glb for Three.js (Fox Lander).
 
-Invoked by run_batch_3d.py:
+Invoked by run_batch_3d.py / Colab notebook:
   blender --background --python blender_bake_glb.py -- <in_ply> <out_glb> <decimate_ratio> <tex_size>
 """
 
 import os
 import sys
 import bpy
+
+
+def ensure_outward_normals(obj):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.normals_make_consistent(inside=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def build_vcolor_emit_material(name, color_attr_name, extra_target_img=None):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+    emit_node = nt.nodes.new("ShaderNodeEmission")
+    emit_node.inputs["Strength"].default_value = 1.0
+
+    # ShaderNodeVertexColor reliably reads Blender 3.x/4.x Color Attributes in Cycles
+    try:
+        vc_node = nt.nodes.new("ShaderNodeVertexColor")
+        vc_node.layer_name = color_attr_name or "Col"
+        nt.links.new(vc_node.outputs["Color"], emit_node.inputs["Color"])
+    except Exception:
+        attr_node = nt.nodes.new("ShaderNodeAttribute")
+        attr_node.attribute_name = color_attr_name or "Col"
+        nt.links.new(attr_node.outputs["Color"], emit_node.inputs["Color"])
+
+    nt.links.new(emit_node.outputs["Emission"], out_node.inputs["Surface"])
+
+    if extra_target_img is not None:
+        tex_node = nt.nodes.new("ShaderNodeTexImage")
+        tex_node.image = extra_target_img
+        nt.nodes.active = tex_node
+
+    return mat
+
+
+def compute_image_mean_rgb(img):
+    px = list(img.pixels)
+    if not px:
+        return 0.0
+    # Sample every 16th pixel for speed on 1024x1024 images
+    step = 16 * 4
+    total = 0.0
+    count = 0
+    for i in range(0, len(px), step):
+        total += (px[i] + px[i + 1] + px[i + 2]) / 3.0
+        count += 1
+    return total / max(count, 1)
+
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 in_ply = os.path.abspath(argv[0])
@@ -34,35 +89,21 @@ if not meshes:
 hi_obj = meshes[0]
 hi_obj.name = "HighRes"
 
+# Ensure outward-facing normals (prevents Cycles selected_to_active rays from missing -> black bake)
+ensure_outward_normals(hi_obj)
+
 color_attr_name = None
 if hasattr(hi_obj.data, "color_attributes") and len(hi_obj.data.color_attributes) > 0:
+    hi_obj.data.color_attributes.active_color_index = 0
     color_attr_name = hi_obj.data.color_attributes[0].name
 elif hasattr(hi_obj.data, "vertex_colors") and len(hi_obj.data.vertex_colors) > 0:
     color_attr_name = hi_obj.data.vertex_colors[0].name
 
+print(f"[INFO] Imported {in_ply} | faces={len(hi_obj.data.polygons)} | color_attr={color_attr_name}")
 if not color_attr_name:
-    raise RuntimeError(f"PLY has no vertex color attribute ({in_ply}); baking would produce a black texture.")
-print(f"[INFO] Baking from vertex color attribute: {color_attr_name}")
+    print("[WARN] No vertex color attribute found on imported PLY! Texture may bake black.")
 
-# Ensure outward-facing normals on HighRes so Cycles Selected-to-Active rays never miss
-bpy.ops.object.select_all(action="DESELECT")
-hi_obj.select_set(True)
-bpy.context.view_layer.objects.active = hi_obj
-bpy.ops.object.mode_set(mode="EDIT")
-bpy.ops.mesh.select_all(action="SELECT")
-bpy.ops.mesh.normals_make_consistent(inside=False)
-bpy.ops.object.mode_set(mode="OBJECT")
-
-hi_mat = bpy.data.materials.new("HiMat")
-hi_mat.use_nodes = True
-nt = hi_mat.node_tree
-nt.nodes.clear()
-out_node = nt.nodes.new("ShaderNodeOutputMaterial")
-emit_node = nt.nodes.new("ShaderNodeEmission")
-vcol_node = nt.nodes.new("ShaderNodeVertexColor")
-vcol_node.layer_name = color_attr_name
-nt.links.new(vcol_node.outputs["Color"], emit_node.inputs["Color"])
-nt.links.new(emit_node.outputs["Emission"], out_node.inputs["Surface"])
+hi_mat = build_vcolor_emit_material("HiMat", color_attr_name)
 hi_obj.data.materials.clear()
 hi_obj.data.materials.append(hi_mat)
 
@@ -79,13 +120,20 @@ if 0.01 < decimate_ratio < 0.99:
     mod.ratio = decimate_ratio
     bpy.ops.object.modifier_apply(modifier=mod.name)
 
+ensure_outward_normals(lo_obj)
+
+if not lo_obj.data.uv_layers:
+    lo_obj.data.uv_layers.new(name="UVMap")
+lo_obj.data.uv_layers.active_index = 0
+
 bpy.ops.object.mode_set(mode="EDIT")
 bpy.ops.mesh.select_all(action="SELECT")
-bpy.ops.mesh.normals_make_consistent(inside=False)
 bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.02)
 bpy.ops.object.mode_set(mode="OBJECT")
 
 bake_img = bpy.data.images.new("BakedColor", width=tex_size, height=tex_size, alpha=False)
+bake_img.colorspace_settings.name = "sRGB"
+
 lo_mat = bpy.data.materials.new("FoxLanderMat")
 lo_mat.use_nodes = True
 lnt = lo_mat.node_tree
@@ -107,9 +155,14 @@ scene = bpy.context.scene
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 4
+# Prevent AgX/Filmic tone-mapping from crushing/darkening baked albedo
+scene.view_settings.view_transform = "Standard"
+scene.view_settings.look = "None"
+scene.view_settings.exposure = 0.0
+
 scene.render.bake.use_selected_to_active = True
-scene.render.bake.cage_extrusion = 0.02
-scene.render.bake.max_ray_distance = 0.05
+scene.render.bake.cage_extrusion = 0.05
+scene.render.bake.max_ray_distance = 0.25
 scene.render.bake.margin = 8
 
 bpy.ops.object.select_all(action="DESELECT")
@@ -117,6 +170,42 @@ hi_obj.select_set(True)
 lo_obj.select_set(True)
 bpy.context.view_layer.objects.active = lo_obj
 bpy.ops.object.bake(type="EMIT")
+
+mean_rgb = compute_image_mean_rgb(bake_img)
+print(f"[INFO] Selected-to-active bake mean RGB: {mean_rgb:.4f}")
+
+# Self-healing fallback if selected_to_active baked black (e.g. ray miss / scale / normal quirk)
+if mean_rgb < 0.015 and color_attr_name:
+    print("[WARN] Selected-to-active bake looks BLACK! Falling back to direct self-bake from LowRes color attribute...")
+    lo_color_attr = None
+    if hasattr(lo_obj.data, "color_attributes") and len(lo_obj.data.color_attributes) > 0:
+        lo_obj.data.color_attributes.active_color_index = 0
+        lo_color_attr = lo_obj.data.color_attributes[0].name
+    elif hasattr(lo_obj.data, "vertex_colors") and len(lo_obj.data.vertex_colors) > 0:
+        lo_color_attr = lo_obj.data.vertex_colors[0].name
+
+    self_mat = build_vcolor_emit_material("SelfBakeMat", lo_color_attr or color_attr_name, extra_target_img=bake_img)
+    lo_obj.data.materials.clear()
+    lo_obj.data.materials.append(self_mat)
+
+    scene.render.bake.use_selected_to_active = False
+    bpy.ops.object.select_all(action="DESELECT")
+    lo_obj.select_set(True)
+    bpy.context.view_layer.objects.active = lo_obj
+    bpy.ops.object.bake(type="EMIT")
+
+    mean_rgb = compute_image_mean_rgb(bake_img)
+    print(f"[INFO] Direct self-bake mean RGB: {mean_rgb:.4f}")
+
+    # Restore final PBR material with baked texture
+    lo_obj.data.materials.clear()
+    lo_obj.data.materials.append(lo_mat)
+
+if mean_rgb < 0.015:
+    raise RuntimeError(
+        f"Baked texture is still black (mean_rgb={mean_rgb:.4f})! "
+        f"Check whether input PLY ({in_ply}) contains valid non-zero vertex colors."
+    )
 
 bake_img.pack()
 bpy.ops.object.select_all(action="DESELECT")
@@ -130,4 +219,4 @@ bpy.ops.export_scene.gltf(
     export_normals=True,
     export_materials="EXPORT",
 )
-print(f"[OK] Blender baked & exported: {out_glb} (faces: {len(lo_obj.data.polygons)}, tex: {tex_size}px)")
+print(f"[OK] Blender baked & exported: {out_glb} (faces: {len(lo_obj.data.polygons)}, tex: {tex_size}px, mean_rgb: {mean_rgb:.3f})")

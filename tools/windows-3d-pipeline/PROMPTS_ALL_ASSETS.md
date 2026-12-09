@@ -5,28 +5,29 @@
 
 ---
 
-## 一、主角狐狸（4 款｜精緻微縮風 → `assets/models/characters/`）
+## 一、主角狐狸（4 款｜《貓咪和湯》繪本柔霧可愛風 → `assets/models/characters/`）
 
 > 預設烘焙規格：`--character-ratio 0.30`、`--character-tex 1024`（目標 3,000～6,000 tris）
+> 畫風方向：**參考《貓咪和湯》（Cats & Soup）** — 圓滾滾豆子身形、大圓頭短手腳、柔霧粉彩手繪水彩／粉蠟筆質感、極簡黑豆眼＋粉嫩腮紅＋可愛小嘴（不要尖銳硬邊寫實毛髮）。
 
-### 1. `fox_adult_p1.png` — 成年橘狐（P1 主力） *(已有 2D 參考圖：`docs/art-reference/fox_adult_p1_2k.png`)*
+### 1. `fox_adult_p1.png` — 成年橘狐（P1 主力）
 ```text
-A single charming high-craft stylized low-poly 3D game character asset of an adorable adult orange fox villager, inspired by Outlanders and premium cozy diorama figurines. Richly sculpted stylized fur tufts, warm orange fur, fluffy cream-white cheeks and chest, big bushy orange tail with a white tip, dark espresso ear tips and tiny paws, expressive glossy dark eyes and cute tiny black nose, subtle soft painterly shading on crisp stylized facets. Standing upright in a friendly neutral pose, clean 3/4 front view showing full body centered, soft even daylight studio lighting, pure solid white background, no ground plane, no cast shadows, no text, no props.
+A single super adorable cozy 3D game character figurine of a chubby little orange fox villager, inspired by the warm hand-painted storybook aesthetic of Cats & Soup. Soft rounded chubby bean-shaped body, big round head with fluffy cream cheeks, cute tiny stubby paws, big fluffy warm apricot-orange tail with a creamy white tip, soft dark brown ear tips, minimal cute face with tiny glossy black dot eyes, tiny black nose, gentle 'w' smile and soft pastel pink rosy blush cheeks. Soft matte pastel gouache and watercolor hand-painted shading, gentle smooth stylized forms without harsh angular facets, standing upright in a cute friendly neutral pose, clean 3/4 front view showing full body centered, soft even warm daylight studio lighting, pure solid white background, no ground plane, no cast shadows, no text, no props.
 ```
 
 ### 2. `fox_child_p1.png` — 孩童橘狐（scale 0.62，大頭圓滾滾）
 ```text
-A single charming high-craft stylized low-poly 3D game character asset of an adorable tiny baby fox cub villager, inspired by Outlanders and premium cozy diorama figurines. Chubby oversized head and big fluffy ears, bright warm orange fur, soft cream-white cheeks and belly, plump little bushy tail with white tip, dark brown ear tips and tiny paws, big expressive glossy dark eyes and tiny black nose, subtle soft painterly shading on crisp stylized facets. Standing upright in a playful neutral pose, clean 3/4 front view showing full body centered, soft even daylight studio lighting, pure solid white background, no ground plane, no cast shadows, no text, no props.
+A single super adorable cozy 3D game character figurine of a tiny chubby baby fox cub villager, inspired by the warm hand-painted storybook aesthetic of Cats & Soup. Extra-round oversized chubby head, big soft fluffy ears, plump little round body with tiny stubby paws, small fluffy tail with a white tip, bright pastel apricot-orange fur with creamy white cheeks and belly, minimal cute face with big tiny black dot eyes, sweet little smile and soft pink rosy blush cheeks. Soft matte pastel gouache and watercolor hand-painted shading, gentle smooth stylized forms without harsh angular facets, standing upright in an adorable playful neutral pose, clean 3/4 front view showing full body centered, soft even warm daylight studio lighting, pure solid white background, no ground plane, no cast shadows, no text, no props.
 ```
 
 ### 3. `fox_elder_p1.png` — 老年橘狐（scale 0.94，口鼻眉間霜白）
 ```text
-A single charming high-craft stylized low-poly 3D game character asset of a gentle wise elder fox villager, inspired by Outlanders and premium cozy diorama figurines. Warm muted orange fur with soft frosty white fur around the muzzle, eyebrows and fluffy chest, plump warm posture, bushy tail with wide white tip, dark brown ear tips and tiny paws, kind expressive dark eyes and tiny black nose, subtle soft painterly shading on crisp stylized facets. Standing upright in a calm friendly neutral pose, clean 3/4 front view showing full body centered, soft even daylight studio lighting, pure solid white background, no ground plane, no cast shadows, no text, no props.
+A single super adorable cozy 3D game character figurine of a gentle chubby elder fox villager, inspired by the warm hand-painted storybook aesthetic of Cats & Soup. Soft rounded plump bean-shaped body, big round head with soft frosty cream-white fur around the muzzle, gentle white eyebrows and fluffy cream chest, warm muted pastel orange fur, fluffy tail with wide white tip, tiny stubby paws, kind minimal face with sweet sleepy-happy black dot eyes and soft rosy blush cheeks. Soft matte pastel gouache and watercolor hand-painted shading, gentle smooth stylized forms without harsh angular facets, standing upright in a calm cozy neutral pose, clean 3/4 front view showing full body centered, soft even warm daylight studio lighting, pure solid white background, no ground plane, no cast shadows, no text, no props.
 ```
 
 ### 4. `fox_adult_p2.png` — 成年藍狐（P2 雙人模式冰川銀藍隊）
 ```text
-A single charming high-craft stylized low-poly 3D game character asset of an adorable adult glacier-blue fox villager, inspired by Outlanders and premium cozy diorama figurines. Richly sculpted stylized fur tufts, soft glacier-blue fur, snowy-white cheeks and chest, big bushy glacier-blue tail with a snowy-white tip, deep slate-blue ear tips and tiny paws, expressive glossy dark eyes and cute tiny black nose, subtle soft painterly shading on crisp stylized facets. Standing upright in a friendly neutral pose, clean 3/4 front view showing full body centered, soft even daylight studio lighting, pure solid white background, no ground plane, no cast shadows, no text, no props.
+A single super adorable cozy 3D game character figurine of a chubby little pastel glacier-blue fox villager, inspired by the warm hand-painted storybook aesthetic of Cats & Soup. Soft rounded chubby bean-shaped body, big round head with snowy-white fluffy cheeks and chest, cute tiny stubby paws, big fluffy pastel sky-blue tail with a snowy-white tip, soft slate-blue ear tips, minimal cute face with tiny glossy black dot eyes, tiny dark nose, gentle 'w' smile and soft pastel pink rosy blush cheeks. Soft matte pastel gouache and watercolor hand-painted shading, gentle smooth stylized forms without harsh angular facets, standing upright in a cute friendly neutral pose, clean 3/4 front view showing full body centered, soft even warm daylight studio lighting, pure solid white background, no ground plane, no cast shadows, no text, no props.
 ```
 
 ---

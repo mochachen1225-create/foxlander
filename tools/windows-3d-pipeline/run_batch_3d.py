@@ -153,10 +153,17 @@ def main():
         faces = mesh_result.faces.detach().cpu().numpy()
         vcolors = None
 
-        # 1) Check if mesh itself already has non-black vertex_attrs
+        # 1) Check if mesh itself already has non-black vertex_attrs (auto-handle [-1, 1] or [0, 255])
         if getattr(mesh_result, "vertex_attrs", None) is not None:
             attrs = mesh_result.vertex_attrs.detach().cpu().numpy()
-            rgb = np.clip(attrs[:, :3], 0.0, 1.0)
+            rgb = attrs[:, :3].astype(np.float32)
+            rmin, rmax = float(rgb.min()), float(rgb.max())
+            print(f"    [INFO] vertex_attrs shape={attrs.shape}, rgb range=[{rmin:.3f}, {rmax:.3f}]")
+            if rmin < -0.05 and rmax <= 1.5:
+                rgb = (rgb + 1.0) * 0.5
+            elif rmax > 2.0:
+                rgb = rgb / 255.0
+            rgb = np.clip(rgb, 0.0, 1.0)
             if float(rgb.max()) > 0.02:
                 alpha = np.ones((rgb.shape[0], 1), dtype=np.float32)
                 vcolors = (np.concatenate([rgb, alpha], axis=1) * 255).astype(np.uint8)
@@ -239,6 +246,10 @@ def main():
                 str(tex_size),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.stdout:
+                for line in res.stdout.splitlines():
+                    if any(k in line for k in ("[INFO]", "[WARN]", "[OK]")):
+                        print("   ", line)
             if res.returncode != 0 or not os.path.exists(out_glb):
                 raise RuntimeError((res.stderr or res.stdout)[-500:])
 
