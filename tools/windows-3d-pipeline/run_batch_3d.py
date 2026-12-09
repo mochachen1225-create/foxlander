@@ -146,15 +146,57 @@ def main():
 
     bake_script = str(script_dir / "blender_bake_glb.py")
 
-    def export_raw_vertex_color_ply(mesh_result, out_ply: str):
+    def export_raw_vertex_color_ply(mesh_result, gs_result, out_ply: str):
+        from scipy.spatial import cKDTree
+
         verts = mesh_result.vertices.detach().cpu().numpy()
         faces = mesh_result.faces.detach().cpu().numpy()
         vcolors = None
+
+        # 1) Check if mesh itself already has non-black vertex_attrs
         if getattr(mesh_result, "vertex_attrs", None) is not None:
             attrs = mesh_result.vertex_attrs.detach().cpu().numpy()
             rgb = np.clip(attrs[:, :3], 0.0, 1.0)
+            if float(rgb.max()) > 0.02:
+                alpha = np.ones((rgb.shape[0], 1), dtype=np.float32)
+                vcolors = (np.concatenate([rgb, alpha], axis=1) * 255).astype(np.uint8)
+                print(f"    [Color] Using mesh vertex_attrs (mean RGB: {rgb.mean(axis=0).round(3)})")
+
+        # 2) TRELLIS v1 stores real color in outputs['gaussian'][0] (pure MIT, zero nvdiffrast/rasterizer!)
+        if vcolors is None and gs_result is not None:
+            gs_xyz = gs_result.get_xyz.detach().cpu().numpy()
+            fdc = gs_result._features_dc.detach().cpu().numpy()
+            if fdc.ndim == 3:
+                dc_rgb = fdc[:, :, 0] if fdc.shape[1] == 3 else fdc[:, 0, :]
+            else:
+                dc_rgb = fdc[:, :3]
+            SH_C0 = 0.28209479177387814
+            gs_rgb = np.clip(dc_rgb * SH_C0 + 0.5, 0.0, 1.0)
+
+            gs_opa = gs_result.get_opacity.detach().cpu().numpy().reshape(-1)
+            mask = gs_opa > 0.1
+            if int(mask.sum()) >= 64:
+                gs_xyz = gs_xyz[mask]
+                gs_rgb = gs_rgb[mask]
+                gs_opa = gs_opa[mask]
+
+            k = min(8, len(gs_xyz))
+            tree = cKDTree(gs_xyz)
+            dists, idxs = tree.query(verts, k=k, workers=-1)
+            if k == 1:
+                dists = dists[:, None]
+                idxs = idxs[:, None]
+            weights = (gs_opa[idxs] / (dists + 1e-4)).astype(np.float32)
+            weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-8)
+            rgb = np.sum(gs_rgb[idxs] * weights[:, :, None], axis=1)
+            rgb = np.clip(rgb, 0.0, 1.0)
             alpha = np.ones((rgb.shape[0], 1), dtype=np.float32)
             vcolors = (np.concatenate([rgb, alpha], axis=1) * 255).astype(np.uint8)
+            print(f"    [Color] Sampled from TRELLIS Gaussian (k={k}, mean RGB: {rgb.mean(axis=0).round(3)})")
+
+        if vcolors is None:
+            raise RuntimeError("No vertex colors found in mesh or gaussian output; aborting to avoid black texture.")
+
         tm = trimesh.Trimesh(vertices=verts, faces=faces, vertex_colors=vcolors, process=False)
         tm.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
         tm.export(out_ply)
@@ -181,8 +223,8 @@ def main():
             raw_ply = str(raw_ply_dir / f"{stem}_raw.ply")
 
             img = clean_to_white_bg(src, clean_path, max_size=1024)
-            outputs = pipeline.run(img, seed=args.seed, formats=["mesh"])
-            export_raw_vertex_color_ply(outputs["mesh"][0], raw_ply)
+            outputs = pipeline.run(img, seed=args.seed, formats=["mesh", "gaussian"])
+            export_raw_vertex_color_ply(outputs["mesh"][0], outputs["gaussian"][0], raw_ply)
             torch.cuda.empty_cache()
 
             cmd = [

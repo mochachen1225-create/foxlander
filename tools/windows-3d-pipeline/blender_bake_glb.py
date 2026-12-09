@@ -40,15 +40,28 @@ if hasattr(hi_obj.data, "color_attributes") and len(hi_obj.data.color_attributes
 elif hasattr(hi_obj.data, "vertex_colors") and len(hi_obj.data.vertex_colors) > 0:
     color_attr_name = hi_obj.data.vertex_colors[0].name
 
+if not color_attr_name:
+    raise RuntimeError(f"PLY has no vertex color attribute ({in_ply}); baking would produce a black texture.")
+print(f"[INFO] Baking from vertex color attribute: {color_attr_name}")
+
+# Ensure outward-facing normals on HighRes so Cycles Selected-to-Active rays never miss
+bpy.ops.object.select_all(action="DESELECT")
+hi_obj.select_set(True)
+bpy.context.view_layer.objects.active = hi_obj
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.select_all(action="SELECT")
+bpy.ops.mesh.normals_make_consistent(inside=False)
+bpy.ops.object.mode_set(mode="OBJECT")
+
 hi_mat = bpy.data.materials.new("HiMat")
 hi_mat.use_nodes = True
 nt = hi_mat.node_tree
 nt.nodes.clear()
 out_node = nt.nodes.new("ShaderNodeOutputMaterial")
 emit_node = nt.nodes.new("ShaderNodeEmission")
-attr_node = nt.nodes.new("ShaderNodeAttribute")
-attr_node.attribute_name = color_attr_name or "Col"
-nt.links.new(attr_node.outputs["Color"], emit_node.inputs["Color"])
+vcol_node = nt.nodes.new("ShaderNodeVertexColor")
+vcol_node.layer_name = color_attr_name
+nt.links.new(vcol_node.outputs["Color"], emit_node.inputs["Color"])
 nt.links.new(emit_node.outputs["Emission"], out_node.inputs["Surface"])
 hi_obj.data.materials.clear()
 hi_obj.data.materials.append(hi_mat)
@@ -68,6 +81,7 @@ if 0.01 < decimate_ratio < 0.99:
 
 bpy.ops.object.mode_set(mode="EDIT")
 bpy.ops.mesh.select_all(action="SELECT")
+bpy.ops.mesh.normals_make_consistent(inside=False)
 bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.02)
 bpy.ops.object.mode_set(mode="OBJECT")
 
@@ -94,7 +108,8 @@ scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 4
 scene.render.bake.use_selected_to_active = True
-scene.render.bake.cage_extrusion = 0.05
+scene.render.bake.cage_extrusion = 0.02
+scene.render.bake.max_ray_distance = 0.05
 scene.render.bake.margin = 8
 
 bpy.ops.object.select_all(action="DESELECT")
