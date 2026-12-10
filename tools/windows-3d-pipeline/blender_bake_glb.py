@@ -68,11 +68,42 @@ def compute_image_mean_rgb(img):
     return total / max(count, 1)
 
 
+def sharpen_baked_image(img, amount=0.75):
+    """Apply a fast vectorized 3x3 unsharp mask + gentle clarity boost so baked albedo looks crisp, not blurry."""
+    try:
+        import numpy as np
+    except Exception:
+        return
+    w, h = img.size[0], img.size[1]
+    if w < 8 or h < 8:
+        return
+    arr = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(arr)
+    rgba = arr.reshape((h, w, 4))
+    rgb = rgba[:, :, :3]
+
+    # 3x3 Gaussian-weighted blur
+    p = np.pad(rgb, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    blur = (
+        p[0:-2, 0:-2] + 2.0 * p[0:-2, 1:-1] + p[0:-2, 2:]
+        + 2.0 * p[1:-1, 0:-2] + 4.0 * p[1:-1, 1:-1] + 2.0 * p[1:-1, 2:]
+        + p[2:, 0:-2] + 2.0 * p[2:, 1:-1] + p[2:, 2:]
+    ) / 16.0
+
+    # Unsharp mask + slight contrast crispness around midpoint
+    sharp = rgb + amount * (rgb - blur)
+    sharp = (sharp - 0.5) * 1.06 + 0.5
+    rgba[:, :, :3] = np.clip(sharp, 0.0, 1.0)
+    img.pixels.foreach_set(rgba.ravel())
+    img.update()
+
+
 argv = sys.argv[sys.argv.index("--") + 1:]
 in_ply = os.path.abspath(argv[0])
 out_glb = os.path.abspath(argv[1])
-decimate_spec = float(argv[2])  # <= 1.0: ratio; > 1.0: target face count (e.g. 1800 for buildings, 4500 for foxes)
+decimate_spec = float(argv[2])  # <= 1.0: ratio; > 1.0: target face count (e.g. 5000 for buildings, 6000 for foxes)
 tex_size = int(argv[3])
+shading_mode = argv[4].lower() if len(argv) > 4 else "flat"
 
 os.makedirs(os.path.dirname(out_glb), exist_ok=True)
 
@@ -129,13 +160,21 @@ print(f"[INFO] Decimated {hi_faces} -> {len(lo_obj.data.polygons)} faces (ratio=
 
 ensure_outward_normals(lo_obj)
 
+bpy.ops.object.select_all(action="DESELECT")
+lo_obj.select_set(True)
+bpy.context.view_layer.objects.active = lo_obj
+if shading_mode == "smooth":
+    bpy.ops.object.shade_smooth()
+else:
+    bpy.ops.object.shade_flat()
+
 if not lo_obj.data.uv_layers:
     lo_obj.data.uv_layers.new(name="UVMap")
 lo_obj.data.uv_layers.active_index = 0
 
 bpy.ops.object.mode_set(mode="EDIT")
 bpy.ops.mesh.select_all(action="SELECT")
-bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.02)
+bpy.ops.uv.smart_project(angle_limit=1.05, island_margin=0.003)
 bpy.ops.object.mode_set(mode="OBJECT")
 
 bake_img = bpy.data.images.new("BakedColor", width=tex_size, height=tex_size, alpha=False)
@@ -161,16 +200,16 @@ lo_obj.data.materials.append(lo_mat)
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
-scene.cycles.samples = 4
+scene.cycles.samples = 8
 # Prevent AgX/Filmic tone-mapping from crushing/darkening baked albedo
 scene.view_settings.view_transform = "Standard"
 scene.view_settings.look = "None"
 scene.view_settings.exposure = 0.0
 
 scene.render.bake.use_selected_to_active = True
-scene.render.bake.cage_extrusion = 0.05
-scene.render.bake.max_ray_distance = 0.25
-scene.render.bake.margin = 8
+scene.render.bake.cage_extrusion = 0.03
+scene.render.bake.max_ray_distance = 0.20
+scene.render.bake.margin = 6
 
 bpy.ops.object.select_all(action="DESELECT")
 hi_obj.select_set(True)
@@ -214,11 +253,12 @@ if mean_rgb < 0.015:
         f"Check whether input PLY ({in_ply}) contains valid non-zero vertex colors."
     )
 
+sharpen_baked_image(bake_img, amount=0.80)
 bake_img.pack()
 bpy.ops.object.select_all(action="DESELECT")
 lo_obj.select_set(True)
 bpy.context.view_layer.objects.active = lo_obj
-bpy.ops.export_scene.gltf(
+export_kwargs = dict(
     filepath=out_glb,
     export_format="GLB",
     use_selection=True,
@@ -226,4 +266,8 @@ bpy.ops.export_scene.gltf(
     export_normals=True,
     export_materials="EXPORT",
 )
-print(f"[OK] Blender baked & exported: {out_glb} (faces: {len(lo_obj.data.polygons)}, tex: {tex_size}px, mean_rgb: {mean_rgb:.3f})")
+try:
+    bpy.ops.export_scene.gltf(**export_kwargs, export_image_format="JPEG", export_image_quality=92)
+except TypeError:
+    bpy.ops.export_scene.gltf(**export_kwargs)
+print(f"[OK] Blender baked & exported: {out_glb} (faces: {len(lo_obj.data.polygons)}, tex: {tex_size}px, shading: {shading_mode}, mean_rgb: {mean_rgb:.3f})")

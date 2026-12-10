@@ -69,10 +69,10 @@ def main():
     parser = argparse.ArgumentParser(description="Fox Lander local TRELLIS + Blender batch 2D -> 3D (.glb) runner")
     parser.add_argument("--input", default=str(script_dir / "input_2d"), help="Input folder of 2D images")
     parser.add_argument("--models-root", default=str(repo_root / "assets" / "models"), help="Output assets/models root")
-    parser.add_argument("--building-faces", type=int, default=1800, help="Target face count for buildings (default: 1800)")
-    parser.add_argument("--character-faces", type=int, default=4500, help="Target face count for foxes (default: 4500)")
-    parser.add_argument("--building-tex", type=int, default=512, choices=[256, 512, 1024], help="Texture size for buildings")
-    parser.add_argument("--character-tex", type=int, default=512, choices=[256, 512, 1024], help="Texture size for foxes")
+    parser.add_argument("--building-faces", type=int, default=5000, help="Target face count for buildings (default: 5000)")
+    parser.add_argument("--character-faces", type=int, default=6000, help="Target face count for foxes (default: 6000)")
+    parser.add_argument("--building-tex", type=int, default=1024, choices=[256, 512, 1024, 2048], help="Texture size for buildings")
+    parser.add_argument("--character-tex", type=int, default=1024, choices=[256, 512, 1024, 2048], help="Texture size for foxes")
     parser.add_argument("--seed", type=int, default=42, help="TRELLIS random seed (default: 42)")
     parser.add_argument("--only", default=None, help="Only process a single stem (e.g. house_clay or fox_adult_p1)")
     parser.add_argument("--force", action="store_true", help="Overwrite existing .glb files")
@@ -253,6 +253,7 @@ def main():
                 out_glb,
                 str(target_faces),
                 str(tex_size),
+                "smooth" if is_character else "flat",
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
             if res.stdout:
