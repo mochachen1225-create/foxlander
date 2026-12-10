@@ -1,11 +1,12 @@
-// Outlanders 風格 3D 圓弧低多邊形孤島渲染器（Three.js）
+// 貓咪和湯：瑪琅鎮（Fluffy Town）粉彩繪本 3D 孤島渲染器（Three.js）
 window.Scene3D = (function () {
   let scene, camera, camera2, renderer, raycaster;
   let splitScreenEnabled = false;
   let activeCamSlot = 0;
   let wheelSlot = 0;
   let dirLight, hemiLight, ambientLight;
-  let oceanMesh, terrainMesh, islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, supplyGroup, foxGroup, particleSystem;
+  let oceanMesh, terrainMesh, islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, supplyGroup, foxGroup, particleSystem, cloudGroup;
+  let watercolorTex = null;
   let ghostMesh = null;
   let rangeIndicator = null;
   let ghostBuildingType = null;
@@ -465,8 +466,8 @@ window.Scene3D = (function () {
     onFollowChangeCb = callbacks.onFollowChange || null;
 
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xa8e0f5);
-    scene.fog = new THREE.FogExp2(0xbde8f5, 0.0065);
+    scene.background = new THREE.Color(0xbce8fa);
+    scene.fog = new THREE.FogExp2(0xd6f1fc, 0.0042);
 
     camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 280);
     camera2 = new THREE.PerspectiveCamera(42, (window.innerWidth * 0.5) / window.innerHeight, 0.5, 280);
@@ -479,20 +480,21 @@ window.Scene3D = (function () {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.08;
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     raycaster = new THREE.Raycaster();
 
-    hemiLight = new THREE.HemisphereLight(0xdff6ff, 0x7ba865, 0.78);
+    // 瑪琅鎮柔和粉彩光影：高明度暖奶油補光，讓陰影溫柔不發黑
+    hemiLight = new THREE.HemisphereLight(0xecf9ff, 0x99cc84, 0.96);
     scene.add(hemiLight);
 
-    ambientLight = new THREE.AmbientLight(0xfff6e5, 0.25);
+    ambientLight = new THREE.AmbientLight(0xfff8eb, 0.38);
     scene.add(ambientLight);
 
-    dirLight = new THREE.DirectionalLight(0xfff4d6, 1.18);
+    dirLight = new THREE.DirectionalLight(0xfff8e6, 1.02);
     dirLight.position.set(18, 28, 16);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 4096;
@@ -504,19 +506,19 @@ window.Scene3D = (function () {
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
-    dirLight.shadow.bias = -0.0005;
+    dirLight.shadow.bias = -0.0004;
     scene.add(dirLight);
 
-    // 蒂芬妮藍微縮海面（穿過低窪河道自動形成水面！）
+    // 馬卡龍薄荷藍平滑海水（穿過低窪河道自動形成柔和水面）
     const oceanGeo = new THREE.PlaneGeometry(280, 280, 48, 48);
     oceanGeo.rotateX(-Math.PI / 2);
     const oceanMat = new THREE.MeshStandardMaterial({
-      color: 0x45b8cc,
-      roughness: 0.26,
-      metalness: 0.08,
-      flatShading: true,
+      color: 0x69d2de,
+      roughness: 0.22,
+      metalness: 0.04,
+      flatShading: false,
       transparent: true,
-      opacity: 0.92
+      opacity: 0.9
     });
     oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
     oceanMesh.position.y = 0.06;
@@ -531,10 +533,12 @@ window.Scene3D = (function () {
     buildingGroup = new THREE.Group();
     supplyGroup = new THREE.Group();
     foxGroup = new THREE.Group();
-    scene.add(islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, supplyGroup, foxGroup);
+    cloudGroup = new THREE.Group();
+    scene.add(islandGroup, buildGridGroup, batchPreviewGroup, resourceGroup, buildingGroup, supplyGroup, foxGroup, cloudGroup);
 
     createSeasonalParticles();
     createSkyCelestials();
+    createFluffyClouds();
     preloadPilotGlbModels();
     bindInputEvents(renderer.domElement);
     window.addEventListener('resize', onResize);
@@ -626,13 +630,81 @@ window.Scene3D = (function () {
     setPlacementGhost(null);
   }
 
-  // 建立「平滑圓弧」Outlanders 低多邊形孤島（非方塊！）
+  function createPastelWatercolorTexture() {
+    if (watercolorTex) return watercolorTex;
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f6f6f3';
+    ctx.fillRect(0, 0, size, size);
+
+    // 柔和手繪水彩紙紋與草地柔霧筆觸（乘上頂點色後呈現細緻繪本粉彩感）
+    for (let i = 0; i < 420; i++) {
+      const x = (Math.sin(i * 12.9898) * 0.5 + 0.5) * size;
+      const y = (Math.sin(i * 78.233 + 1.3) * 0.5 + 0.5) * size;
+      const r = 14 + (i % 7) * 8;
+      const bright = i % 2 === 0;
+      ctx.fillStyle = bright ? 'rgba(255,255,250,0.16)' : 'rgba(220,232,216,0.14)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 650; i++) {
+      const x = (Math.sin(i * 45.164 + 2.1) * 0.5 + 0.5) * size;
+      const y = (Math.sin(i * 93.719 + 0.7) * 0.5 + 0.5) * size;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,252,240,0.22)' : 'rgba(205,222,198,0.16)';
+      ctx.fillRect(x, y, 3, 2);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(9, 9);
+    if (renderer && renderer.capabilities && typeof renderer.capabilities.getMaxAnisotropy === 'function') {
+      tex.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+    }
+    watercolorTex = tex;
+    return tex;
+  }
+
+  function createFluffyClouds() {
+    if (!cloudGroup) return;
+    while (cloudGroup.children.length) cloudGroup.remove(cloudGroup.children[0]);
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.95,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.9
+    });
+    const puffGeo = new THREE.SphereGeometry(1.0, 14, 12);
+    for (let i = 0; i < 12; i++) {
+      const c = new THREE.Group();
+      const ang = (i / 12) * Math.PI * 2 + 0.25;
+      const rad = 36 + (i % 3) * 14;
+      c.position.set(Math.cos(ang) * rad, 13 + (i % 4) * 2.4, Math.sin(ang) * rad);
+      const sc = 1.4 + (i % 3) * 0.55;
+      for (const [px, py, pz, pr] of [[-1.1, 0, 0, 0.85], [0, 0.35, 0.1, 1.15], [1.15, 0.05, -0.05, 0.82], [0.45, -0.1, 0.65, 0.72]]) {
+        const puff = new THREE.Mesh(puffGeo, cloudMat);
+        puff.position.set(px, py, pz);
+        puff.scale.set(pr, pr * 0.72, pr);
+        c.add(puff);
+      }
+      c.scale.setScalar(sc);
+      c.userData = { baseAngle: ang, radius: rad, speed: 0.008 + (i % 3) * 0.004, baseY: c.position.y, phase: i * 1.3 };
+      cloudGroup.add(c);
+    }
+  }
+
+  // 建立《貓咪和湯：瑪琅鎮》柔和平滑水彩粉彩孤島
   function buildIsland(islandData) {
     clearWorld();
     currentIsland = islandData;
 
     const span = islandData.gridSize + 6;
-    const segs = Math.min(128, Math.max(88, Math.round(span * 2.2)));
+    const segs = Math.min(136, Math.max(96, Math.round(span * 2.4)));
     const geo = new THREE.PlaneGeometry(span, span, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -653,9 +725,10 @@ window.Scene3D = (function () {
 
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.88,
+      map: createPastelWatercolorTexture(),
+      roughness: 0.92,
       metalness: 0.0,
-      flatShading: true
+      flatShading: false
     });
 
     terrainMesh = new THREE.Mesh(geo, mat);
@@ -665,6 +738,7 @@ window.Scene3D = (function () {
     islandGroup.add(terrainMesh);
 
     paintTerrainForSeason(currentSeasonIdx);
+    addMeadowFlowers(islandData);
     buildPlacementGridOverlay(islandData);
 
     for (const res of islandData.resources) {
@@ -685,6 +759,34 @@ window.Scene3D = (function () {
     updateCameraTransform();
   }
 
+  function addMeadowFlowers(islandData) {
+    // 瑪琅鎮療癒草地細節：隨機點綴極輕量粉彩小花與柔圓小草球
+    const petalColors = [0xfff9e6, 0xffcad4, 0xffe699, 0xd8f3dc, 0xe0c3fc];
+    const flowerGeo = new THREE.SphereGeometry(0.055, 7, 6);
+    const centerGeo = new THREE.SphereGeometry(0.025, 6, 5);
+    const centerMat = new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.7 });
+    const flowerMats = petalColors.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }));
+
+    let count = 0;
+    for (let i = 0; i < islandData.tiles.length && count < 110; i++) {
+      const t = islandData.tiles[i];
+      if (t.terrain !== 'grass' || t.resourceId || t.buildingId) continue;
+      const hash = Math.sin(t.gx * 12.9898 + t.gz * 78.233) * 43758.5453;
+      const frac = hash - Math.floor(hash);
+      if (frac > 0.22) continue;
+      count++;
+      const ox = ((frac * 17.3) % 1 - 0.5) * 0.65;
+      const oz = ((frac * 31.7) % 1 - 0.5) * 0.65;
+      const fl = new THREE.Mesh(flowerGeo, flowerMats[count % flowerMats.length]);
+      fl.scale.set(1.15, 0.55, 1.15);
+      fl.position.set(t.wx + ox, t.height + 0.03, t.wz + oz);
+      const mid = new THREE.Mesh(centerGeo, centerMat);
+      mid.position.set(0, 0.035, 0);
+      fl.add(mid);
+      islandGroup.add(fl);
+    }
+  }
+
   function paintTerrainForSeason(seasonIdx) {
     if (!terrainMesh) return;
     const s = window.GAME_CONFIG.SEASONS[seasonIdx];
@@ -692,15 +794,23 @@ window.Scene3D = (function () {
     const colorAttr = terrainMesh.geometry.attributes.color;
     const posAttr = terrainMesh.geometry.attributes.position;
     const tmp = new THREE.Color();
+    const colA = new THREE.Color(s.grass);
+    const colB = new THREE.Color(s.grassAlt);
 
     for (let i = 0; i < types.length; i++) {
       const t = types[i];
+      const vx = posAttr.getX(i);
       const y = posAttr.getY(i);
+      const vz = posAttr.getZ(i);
       if (t === 'sand' || y < 0.34) tmp.setHex(s.sand);
       else if (t === 'cliff' || y > 1.05) tmp.setHex(s.cliff);
       else if (t === 'river') tmp.setHex(s.sand);
-      else if (t === 'ocean') tmp.setHex(0x6f969e);
-      else tmp.setHex((i % 3 === 0) ? s.grassAlt : s.grass);
+      else if (t === 'ocean') tmp.setHex(0x88bfc9);
+      else {
+        // 平滑柔和的草地色塊漸層（取代生硬的三角棋盤雜點）
+        const wave = Math.sin(vx * 0.28) * Math.cos(vz * 0.28) * 0.5 + 0.5;
+        tmp.copy(colA).lerp(colB, wave);
+      }
 
       colorAttr.setXYZ(i, tmp.r, tmp.g, tmp.b);
     }
@@ -754,176 +864,198 @@ window.Scene3D = (function () {
     if (res.rot) grp.rotation.y = res.rot;
 
     if (res.type === 'tree') {
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7b5233, roughness: 0.9, flatShading: true });
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.65, 6), trunkMat);
-      trunk.position.y = 0.32;
+      // 瑪琅鎮蓬鬆棉花糖繪本樹（平滑焦糖樹幹＋圓潤多球雲朵樹冠，完全告別尖角低模樹！）
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0xa4744c, roughness: 0.9 });
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.145, 0.62, 12), trunkMat);
+      trunk.position.y = 0.31;
       trunk.castShadow = true;
       grp.add(trunk);
 
       const cIdx = res.id % season.foliage.length;
       const leafMat = new THREE.MeshStandardMaterial({
         color: season.foliage[cIdx],
-        roughness: 0.82,
-        flatShading: true
+        roughness: 0.86
       });
 
       if (res.subtype === 'pine') {
-        const c1 = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.72, 7), leafMat);
-        c1.position.y = 0.85;
-        c1.castShadow = true;
-        const c2 = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.6, 7), leafMat);
-        c2.position.y = 1.28;
-        c2.castShadow = true;
-        grp.add(c1, c2);
-        foliageMeshes.push({ mesh: c1, colorIndex: cIdx }, { mesh: c2, colorIndex: cIdx });
+        // 圓潤疊層棉花糖松樹（三層柔圓軟墊球體）
+        const tiers = [
+          { y: 0.72, rx: 0.44, ry: 0.28 },
+          { y: 1.02, rx: 0.34, ry: 0.25 },
+          { y: 1.28, rx: 0.22, ry: 0.22 }
+        ];
+        for (const t of tiers) {
+          const puff = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), leafMat);
+          puff.scale.set(t.rx, t.ry, t.rx);
+          puff.position.y = t.y;
+          puff.castShadow = true;
+          grp.add(puff);
+          foliageMeshes.push({ mesh: puff, colorIndex: cIdx });
+        }
       } else {
-        const s1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.44, 0), leafMat);
-        s1.position.set(0, 0.92, 0);
-        s1.castShadow = true;
-        const s2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), leafMat);
-        s2.position.set(0.22, 0.78, 0.14);
-        s2.castShadow = true;
-        grp.add(s1, s2);
-        foliageMeshes.push({ mesh: s1, colorIndex: cIdx }, { mesh: s2, colorIndex: cIdx });
+        // 雲朵棉花糖闊葉樹（4 顆柔圓球體自然堆疊）
+        const puffs = [
+          [0, 0.94, 0, 0.42, 0.36, 0.42],
+          [0.24, 0.82, 0.14, 0.27, 0.24, 0.27],
+          [-0.22, 0.84, 0.12, 0.26, 0.23, 0.26],
+          [0.02, 0.84, -0.22, 0.28, 0.24, 0.28]
+        ];
+        for (const [px, py, pz, sx, sy, sz] of puffs) {
+          const s = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 12), leafMat);
+          s.scale.set(sx, sy, sz);
+          s.position.set(px, py, pz);
+          s.castShadow = true;
+          grp.add(s);
+          foliageMeshes.push({ mesh: s, colorIndex: cIdx });
+        }
       }
     } else if (res.type === 'ore') {
-      const rockMat = new THREE.MeshStandardMaterial({ color: 0x878782, roughness: 0.9, flatShading: true });
-      const r1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), rockMat);
-      r1.position.set(0, 0.22, 0);
-      r1.scale.set(1.1, 0.78, 0.95);
+      // 柔和圓潤鵝卵石礦堆
+      const rockMat = new THREE.MeshStandardMaterial({ color: 0xb6b4ac, roughness: 0.9 });
+      const r1 = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 10), rockMat);
+      r1.position.set(0, 0.21, 0);
+      r1.scale.set(1.15, 0.72, 0.98);
       r1.castShadow = true;
-      grp.add(r1);
+      const r2 = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), rockMat);
+      r2.position.set(0.24, 0.13, 0.14);
+      r2.scale.set(1.1, 0.68, 0.95);
+      r2.castShadow = true;
+      grp.add(r1, r2);
 
       if (res.subtype === 'iron' || res.subtype === 'copper') {
-        const veinColor = res.subtype === 'iron' ? 0xb7c6d4 : 0xd97b38;
+        const veinColor = res.subtype === 'iron' ? 0xb8cde0 : 0xeb9256;
         const veinMat = new THREE.MeshStandardMaterial({
           color: veinColor,
-          roughness: 0.35,
-          metalness: 0.55,
-          flatShading: true
+          roughness: 0.42,
+          metalness: 0.35
         });
         for (let i = 0; i < 3; i++) {
-          const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), veinMat);
-          crystal.position.set((i - 1) * 0.16, 0.32 + (i % 2) * 0.08, i === 1 ? 0.15 : -0.1);
-          crystal.castShadow = true;
-          grp.add(crystal);
+          const nugget = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 8), veinMat);
+          nugget.scale.set(1.0, 1.25, 0.9);
+          nugget.position.set((i - 1) * 0.15, 0.31 + (i % 2) * 0.07, i === 1 ? 0.14 : -0.08);
+          nugget.castShadow = true;
+          grp.add(nugget);
         }
       }
     } else if (res.type === 'clay') {
-      const clayMat = new THREE.MeshStandardMaterial({ color: 0xc2774b, roughness: 0.85, flatShading: true });
+      const clayMat = new THREE.MeshStandardMaterial({ color: 0xde9168, roughness: 0.88 });
       for (let i = 0; i < 3; i++) {
-        const mound = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24 - i * 0.03, 0), clayMat);
-        mound.scale.set(1.2, 0.65, 1.1);
-        mound.position.set((i - 1) * 0.18, 0.12, (i % 2) * 0.14);
+        const mound = new THREE.Mesh(new THREE.SphereGeometry(0.24 - i * 0.03, 14, 10), clayMat);
+        mound.scale.set(1.22, 0.58, 1.12);
+        mound.position.set((i - 1) * 0.18, 0.11, (i % 2) * 0.14);
         mound.castShadow = true;
         grp.add(mound);
       }
     } else if (res.type === 'fruit_tree') {
-      // 野生果樹（可採集食物）
+      // 瑪琅鎮棉花糖野生果樹（圓滾蓬鬆樹冠＋亮圓粉彩果實）
       const plant = findPlantConfig(res.subtype);
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7b5233, roughness: 0.9, flatShading: true });
-      const leafMat = new THREE.MeshStandardMaterial({ color: plant.leafColor, roughness: 0.8, flatShading: true });
-      const fruitMat = new THREE.MeshStandardMaterial({ color: plant.berryColor, roughness: 0.38, flatShading: true });
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0xa4744c, roughness: 0.9 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: plant.leafColor, roughness: 0.85 });
+      const fruitMat = new THREE.MeshStandardMaterial({ color: plant.berryColor, roughness: 0.35 });
 
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.62, 6), trunkMat);
-      trunk.position.y = 0.31;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.14, 0.58, 12), trunkMat);
+      trunk.position.y = 0.29;
       trunk.castShadow = true;
-      const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 0), leafMat);
-      crown.position.y = 0.88;
-      crown.castShadow = true;
-      grp.add(trunk, crown);
+      grp.add(trunk);
+
+      for (const [px, py, pz, r] of [[0, 0.9, 0, 0.41], [0.22, 0.8, 0.14, 0.26], [-0.22, 0.82, 0.1, 0.25]]) {
+        const crown = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 12), leafMat);
+        crown.position.set(px, py, pz);
+        crown.castShadow = true;
+        grp.add(crown);
+      }
 
       for (let i = 0; i < 6; i++) {
         const ang = (i / 6) * Math.PI * 2;
-        const fr = new THREE.Mesh(new THREE.SphereGeometry(0.085, 6, 6), fruitMat);
+        const fr = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 8), fruitMat);
         fr.position.set(Math.cos(ang) * 0.34, 0.78 + (i % 2) * 0.16, Math.sin(ang) * 0.34);
         fr.castShadow = true;
         grp.add(fr);
       }
     } else if (res.type === 'berry') {
-      // 四季專屬多種果子與植物造型！
+      // 四季瑪琅鎮柔圓漿果灌木／童話圓帽香菇／甜瓜藤
       const plant = findPlantConfig(res.subtype);
-      const leafMat = new THREE.MeshStandardMaterial({ color: plant.leafColor, roughness: 0.85, flatShading: true });
-      const berryMat = new THREE.MeshStandardMaterial({ color: plant.berryColor, roughness: 0.42, flatShading: true });
-      const accentMat = new THREE.MeshStandardMaterial({ color: plant.accentColor, roughness: 0.5 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: plant.leafColor, roughness: 0.88 });
+      const berryMat = new THREE.MeshStandardMaterial({ color: plant.berryColor, roughness: 0.38 });
+      const accentMat = new THREE.MeshStandardMaterial({ color: plant.accentColor, roughness: 0.55 });
 
       if (plant.shape === 'mushroom') {
-        // 秋天森林香菇群
-        const stemMat = new THREE.MeshStandardMaterial({ color: plant.accentColor, roughness: 0.8 });
+        const stemMat = new THREE.MeshStandardMaterial({ color: plant.accentColor, roughness: 0.85 });
         for (let i = 0; i < 3; i++) {
           const sc = i === 0 ? 1.0 : 0.68;
           const ox = (i - 1) * 0.2;
           const oz = i === 1 ? 0.15 : -0.1;
-          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06 * sc, 0.08 * sc, 0.24 * sc, 6), stemMat);
-          stem.position.set(ox, 0.12 * sc, oz);
-          const cap = new THREE.Mesh(new THREE.ConeGeometry(0.2 * sc, 0.16 * sc, 7), berryMat);
-          cap.position.set(ox, 0.26 * sc, oz);
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.055 * sc, 0.075 * sc, 0.22 * sc, 10), stemMat);
+          stem.position.set(ox, 0.11 * sc, oz);
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.18 * sc, 14, 10), berryMat);
+          cap.scale.set(1.15, 0.68, 1.15);
+          cap.position.set(ox, 0.23 * sc, oz);
           cap.castShadow = true;
           grp.add(stem, cap);
         }
       } else if (plant.shape === 'melon') {
-        // 夏天陽光甜瓜藤
-        const vine = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 0), leafMat);
-        vine.scale.set(1.4, 0.35, 1.3);
+        const vine = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 8), leafMat);
+        vine.scale.set(1.4, 0.32, 1.3);
         vine.position.y = 0.08;
         grp.add(vine);
         for (let i = 0; i < 2; i++) {
-          const m = new THREE.Mesh(new THREE.SphereGeometry(0.15, 7, 6), berryMat);
+          const m = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), berryMat);
           m.scale.set(1.2, 0.95, 0.95);
           m.position.set(i === 0 ? -0.14 : 0.18, 0.15, i === 0 ? 0.1 : -0.12);
           m.castShadow = true;
           grp.add(m);
         }
       } else if (plant.shape === 'tall') {
-        // 春櫻果叢／秋柿果叢（小果樹）
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.36, 5), new THREE.MeshStandardMaterial({ color: 0x7a5033, flatShading: true }));
-        stem.position.y = 0.18;
-        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), leafMat);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.085, 0.34, 10), new THREE.MeshStandardMaterial({ color: 0xa4744c, roughness: 0.9 }));
+        stem.position.y = 0.17;
+        const crown = new THREE.Mesh(new THREE.SphereGeometry(0.31, 14, 12), leafMat);
         crown.position.y = 0.46;
         crown.castShadow = true;
         grp.add(stem, crown);
         for (let i = 0; i < 5; i++) {
           const ang = (i / 5) * Math.PI * 2;
-          const fr = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 6), berryMat);
+          const fr = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), berryMat);
           fr.position.set(Math.cos(ang) * 0.24, 0.46 + (i % 2) * 0.1, Math.sin(ang) * 0.24);
           grp.add(fr);
         }
       } else {
-        // 草莓／藍莓／雪莓灌木叢＋小花點綴
-        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.33, 0), leafMat);
-        bush.position.y = 0.2;
-        bush.scale.set(1.15, 0.78, 1.1);
-        bush.castShadow = true;
-        grp.add(bush);
+        for (const [bx, by, bz, br] of [[0, 0.18, 0, 0.28], [0.16, 0.14, 0.1, 0.19], [-0.15, 0.15, -0.08, 0.2]]) {
+          const bush = new THREE.Mesh(new THREE.SphereGeometry(br, 12, 10), leafMat);
+          bush.scale.set(1.1, 0.82, 1.1);
+          bush.position.set(bx, by, bz);
+          bush.castShadow = true;
+          grp.add(bush);
+        }
         for (let i = 0; i < 5; i++) {
           const ang = (i / 5) * Math.PI * 2;
-          const b = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), berryMat);
-          b.position.set(Math.cos(ang) * 0.24, 0.26 + (i % 2) * 0.07, Math.sin(ang) * 0.24);
+          const b = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), berryMat);
+          b.position.set(Math.cos(ang) * 0.23, 0.24 + (i % 2) * 0.07, Math.sin(ang) * 0.23);
           grp.add(b);
         }
-        const flower = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), accentMat);
-        flower.position.set(0, 0.44, 0);
+        const flower = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), accentMat);
+        flower.scale.set(1.2, 0.6, 1.2);
+        flower.position.set(0, 0.42, 0);
         grp.add(flower);
       }
     } else if (res.type === 'sapling') {
-      // 造林伐木場種下的小樹苗（會隨成長進度放大，成熟後變大樹）
       const mound = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.22, 0.06, 6),
-        new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.95, flatShading: true })
+        new THREE.SphereGeometry(0.18, 12, 8),
+        new THREE.MeshStandardMaterial({ color: 0x9b7454, roughness: 0.92 })
       );
+      mound.scale.set(1.1, 0.32, 1.1);
       mound.position.y = 0.03;
       const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.035, 0.05, 0.28, 5),
-        new THREE.MeshStandardMaterial({ color: 0x8a5e3c, roughness: 0.9, flatShading: true })
+        new THREE.CylinderGeometry(0.032, 0.048, 0.26, 10),
+        new THREE.MeshStandardMaterial({ color: 0xa4744c, roughness: 0.9 })
       );
-      trunk.position.y = 0.17;
+      trunk.position.y = 0.16;
       trunk.castShadow = true;
-      const leafMat = new THREE.MeshStandardMaterial({ color: 0x74c655, roughness: 0.78, flatShading: true });
-      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 6), leafMat);
-      crown.position.y = 0.4;
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x8cd97c, roughness: 0.85 });
+      const crown = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), leafMat);
+      crown.position.y = 0.36;
       crown.castShadow = true;
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.2, 6), new THREE.MeshStandardMaterial({ color: 0x95de64, roughness: 0.75, flatShading: true }));
-      tip.position.y = 0.56;
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshStandardMaterial({ color: 0xa9e88c, roughness: 0.82 }));
+      tip.position.set(0.06, 0.46, 0.04);
       grp.add(mound, trunk, crown, tip);
     }
 
@@ -3392,6 +3524,17 @@ window.Scene3D = (function () {
 
     if (oceanMesh) {
       oceanMesh.position.y = 0.06 + Math.sin(clockTime * 1.4) * 0.035;
+    }
+
+    if (cloudGroup) {
+      for (const c of cloudGroup.children) {
+        const u = c.userData;
+        if (!u) continue;
+        const ang = u.baseAngle + clockTime * u.speed;
+        c.position.x = Math.cos(ang) * u.radius;
+        c.position.z = Math.sin(ang) * u.radius;
+        c.position.y = u.baseY + Math.sin(clockTime * 0.6 + u.phase) * 0.45;
+      }
     }
 
     for (const cf of campfireLights) {
