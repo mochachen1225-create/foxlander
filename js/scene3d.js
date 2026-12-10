@@ -44,6 +44,8 @@ window.Scene3D = (function () {
   const glbCache = new Map(); // url -> { status: 'loading'|'ready'|'missing', scene: Group|null, cbs: [] }
   const PILOT_PRELOAD_MODELS = [
     'assets/models/buildings/house.glb',
+    'assets/models/buildings/house_clay.glb',
+    'assets/models/buildings/warehouse.glb',
     'assets/models/characters/fox_adult_p1.glb'
   ];
   const BUILDING_MODEL_FILL_RATIO = 0.85; // 建築佔格寬度比例（82%~88%，留出微幅邊距）
@@ -1994,39 +1996,44 @@ window.Scene3D = (function () {
     torso.position.set(0, 0.28, 0);
     rigRoot.add(torso);
 
-    // 修長身軀與奶油白胸腹
-    const body = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.13), furMat));
-    body.position.set(0, 0.14, 0);
+    // 修長純動物狐狸身軀＋蓬鬆奶油白胸腹毛（非人形寬肩）
+    const body = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.25, 0.145), furMat));
+    body.position.set(0, 0.13, 0);
     body.castShadow = true;
     torso.add(body);
 
-    const belly = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.22, 0.04), creamMat);
-    belly.position.set(0, 0.13, 0.056);
+    const belly = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.21, 0.05), creamMat);
+    belly.position.set(0, 0.13, 0.062);
     torso.add(belly);
 
-    // 頭部樞軸（位於肩膀上方 y=0.29）
+    const chestFluff = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.11, 5), creamMat);
+    chestFluff.rotation.x = Math.PI;
+    chestFluff.position.set(0, 0.21, 0.068);
+    torso.add(chestFluff);
+
+    // 頭部樞軸（位於脖頸上方 y=0.26）
     const headPivot = new THREE.Group();
     headPivot.name = 'headPivot';
-    headPivot.position.set(0, 0.29, 0.01);
+    headPivot.position.set(0, 0.26, 0.02);
     torso.add(headPivot);
 
-    const head = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.17, 0.18), furMat));
-    head.position.set(0, 0.095, 0);
+    const head = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.165, 0.19), furMat));
+    head.position.set(0, 0.09, 0);
     head.castShadow = true;
     headPivot.add(head);
 
-    const cheekBar = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.068, 0.145), creamMat);
-    cheekBar.position.set(0, 0.05, 0.025);
+    const cheekBar = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.068, 0.145), creamMat);
+    cheekBar.position.set(0, 0.048, 0.028);
     headPivot.add(cheekBar);
 
-    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.11, 4), creamMat);
+    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.064, 0.145, 4), creamMat);
     snout.rotation.x = Math.PI / 2;
     snout.rotation.y = Math.PI / 4;
-    snout.position.set(0, 0.058, 0.125);
+    snout.position.set(0, 0.054, 0.145);
     headPivot.add(snout);
 
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.022, 0.022), darkMat);
-    nose.position.set(0, 0.064, 0.176);
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.024, 0.024), darkMat);
+    nose.position.set(0, 0.06, 0.212);
     headPivot.add(nose);
 
     const earGeo = new THREE.ConeGeometry(0.052, 0.145, 4);
@@ -2064,12 +2071,12 @@ window.Scene3D = (function () {
     tailPivot.add(tailBase, tailTip);
     torso.add(tailPivot);
 
-    // 細長雙臂（肩部樞軸 y=0.25，向下延伸，帶經典深棕小腳襪）
+    // 純動物細小前爪與後腿（帶經典深棕小腳襪，非長人類手臂）
     function makeLimb(isArm) {
       const pivot = new THREE.Group();
-      const upperLen = isArm ? 0.14 : 0.16;
-      const lowerLen = isArm ? 0.1 : 0.12;
-      const thickness = isArm ? 0.044 : 0.052;
+      const upperLen = isArm ? 0.1 : 0.14;
+      const lowerLen = isArm ? 0.085 : 0.11;
+      const thickness = isArm ? 0.042 : 0.05;
       const upper = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(thickness, upperLen, thickness), furMat));
       upper.position.y = -upperLen / 2;
       upper.castShadow = true;
@@ -2082,10 +2089,10 @@ window.Scene3D = (function () {
 
     const armL = makeLimb(true);
     armL.name = 'armL';
-    armL.position.set(-0.105, 0.25, 0);
+    armL.position.set(-0.072, 0.21, 0.045);
     const armR = makeLimb(true);
     armR.name = 'armR';
-    armR.position.set(0.105, 0.25, 0);
+    armR.position.set(0.072, 0.21, 0.045);
     torso.add(armL, armR);
 
     // 砍樹小斧頭（附在右手末端，chop 動作時顯示）
