@@ -1,25 +1,23 @@
 """
-Fox Lander — Blender Fluffy Town Cozy 3D Pure-Animal Fox Crafter (v2 Seamless Sculpt)
--------------------------------------------------------------------------------------
-Crafts ultra-clean, symmetrical, silky-smooth, zero-seam 3D pure-animal foxes inspired by
-Cats & Soup: Fluffy Town (瑪琅鎮):
-  - Pure animal fox proportions (NOT humanoid!)
-  - Seamless smooth single-mesh curved fox tail with crisp white tip (zero bead seams)
-  - Seamless smooth single-mesh tapered legs with cocoa fox socks (zero joint seams)
-  - Soft flush pastel pink blush ovals, glossy dark eyes with bright catchlights, tiny smile
-  - Generates BOTH hind-legs standing pose (idle/work) AND 4-legged walking pose (walk/lie/sleep)
-    for P1 orange, P2 glacier-blue, and P1 elder frosty-muzzle foxes!
+Fox Lander — Blender Fluffy Town Rich Painterly Pure-Animal Fox Crafter (v3)
+----------------------------------------------------------------------------
+Upgrades the pure-animal Fluffy Town foxes with:
+  - Hand-painted 1024px gouache fur textures (warm painterly fur strokes instead of plain plastic color!)
+  - Richer storybook fur sculpting: layered fluffy cheek tufts, cute forehead hair tuft,
+    cozy chest ruff, crisp dark-brown 'w' smile, sparkling dot eyes, flush pastel pink blush,
+    seamless curved big white-tipped tail, and soft rounded cocoa paw pads!
 """
 
 import math
 import os
 import bmesh
 import bpy
-from mathutils import Vector, Euler, Matrix
+from mathutils import Vector, Euler
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 OUT_DIR = os.path.join(REPO_ROOT, "assets", "models", "characters")
+TEX_DIR = os.path.join(SCRIPT_DIR, "work_tmp", "storybook_tex")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 
@@ -32,18 +30,41 @@ def srgb_to_linear(hex_rgb):
     return (conv(r), conv(g), conv(b), 1.0)
 
 
-def make_mat(name, hex_rgb, roughness=0.86, metallic=0.0, emission_strength=0.0):
+def make_mat(name, hex_rgb=0xFFFFFF, tex_file=None, roughness=0.88, metallic=0.0, emission_strength=0.0):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    col = srgb_to_linear(hex_rgb)
-    bsdf.inputs["Base Color"].default_value = col
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
-    if emission_strength > 0 and "Emission Color" in bsdf.inputs:
-        bsdf.inputs["Emission Color"].default_value = col
-        bsdf.inputs["Emission Strength"].default_value = emission_strength
+
+    tex_path = os.path.join(TEX_DIR, tex_file) if tex_file else None
+    if tex_path and os.path.isfile(tex_path):
+        img = bpy.data.images.load(tex_path, check_existing=True)
+        img.pack()
+        tex_node = nt.nodes.new("ShaderNodeTexImage")
+        tex_node.image = img
+        nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
+    else:
+        col = srgb_to_linear(hex_rgb)
+        bsdf.inputs["Base Color"].default_value = col
+        if emission_strength > 0 and "Emission Color" in bsdf.inputs:
+            bsdf.inputs["Emission Color"].default_value = col
+            bsdf.inputs["Emission Strength"].default_value = emission_strength
     return mat
+
+
+def apply_spherical_uv(obj, scale=1.4):
+    mesh = obj.data
+    if not mesh.uv_layers:
+        mesh.uv_layers.new(name="UVMap")
+    uv_layer = mesh.uv_layers.active.data
+    for poly in mesh.polygons:
+        for li in poly.loop_indices:
+            v = mesh.vertices[mesh.loops[li].vertex_index].co
+            u = (math.atan2(v.x, v.y) / (2 * math.pi) + 0.5) * scale
+            w = (v.z + 0.5) * scale
+            uv_layer[li].uv = (u, w)
 
 
 def add_sphere(name, loc, scale, rot_deg=(0, 0, 0), mat=None, segs=24, rings=16):
@@ -52,6 +73,8 @@ def add_sphere(name, loc, scale, rot_deg=(0, 0, 0), mat=None, segs=24, rings=16)
     obj.name = name
     obj.scale = scale
     obj.rotation_euler = tuple(math.radians(a) for a in rot_deg)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    apply_spherical_uv(obj)
     bpy.ops.object.shade_smooth()
     if mat:
         obj.data.materials.append(mat)
@@ -59,7 +82,6 @@ def add_sphere(name, loc, scale, rot_deg=(0, 0, 0), mat=None, segs=24, rings=16)
 
 
 def add_seamless_tube(name, ring_specs, mat_a, mat_b=None, split_index=None, segs=20):
-    """Creates one silky-smooth seamless lofted mesh along 3D centers + radii (zero bead seams!)."""
     mesh = bpy.data.meshes.new(name)
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
@@ -90,7 +112,6 @@ def add_seamless_tube(name, ring_specs, mat_a, mat_b=None, split_index=None, seg
             ring_verts.append(bm.verts.new(pt))
         rings.append(ring_verts)
 
-    # Cap start and end smoothly
     v_start = bm.verts.new(Vector(ring_specs[0][0]))
     v_end = bm.verts.new(Vector(ring_specs[-1][0]))
 
@@ -118,23 +139,22 @@ def add_seamless_tube(name, ring_specs, mat_a, mat_b=None, split_index=None, seg
     mod = obj.modifiers.new("Sub", "SUBSURF")
     mod.levels = 1
     bpy.ops.object.modifier_apply(modifier=mod.name)
+    apply_spherical_uv(obj)
     bpy.ops.object.shade_smooth()
     return obj
 
 
 def add_ear(name, side, head_loc, fur_mat, inner_mat, tip_mat):
-    """Smooth sculpted fox ear with clean cocoa tip and warm pastel inner ear."""
     hx, hy, hz = head_loc
-    # Seamless lofted ear from base to soft pointed tip
     base = Vector((hx + side * 0.132, hy + 0.015, hz + 0.135))
-    mid = Vector((hx + side * 0.165, hy + 0.010, hz + 0.235))
-    upper = Vector((hx + side * 0.184, hy + 0.005, hz + 0.305))
-    tip = Vector((hx + side * 0.194, hy + 0.002, hz + 0.352))
+    mid = Vector((hx + side * 0.168, hy + 0.010, hz + 0.240))
+    upper = Vector((hx + side * 0.188, hy + 0.005, hz + 0.312))
+    tip = Vector((hx + side * 0.198, hy + 0.002, hz + 0.360))
     outer = add_seamless_tube(
         f"{name}_outer",
         [
-            (base, 0.088, 0.048),
-            (base.lerp(mid, 0.5), 0.082, 0.044),
+            (base, 0.090, 0.048),
+            (base.lerp(mid, 0.5), 0.084, 0.044),
             (mid, 0.068, 0.036),
             (upper, 0.042, 0.024),
             (tip, 0.014, 0.010),
@@ -144,15 +164,14 @@ def add_ear(name, side, head_loc, fur_mat, inner_mat, tip_mat):
         split_index=2,
         segs=18,
     )
-    # Soft cream inner ear flush on the front face
     inner_base = Vector((hx + side * 0.130, hy - 0.022, hz + 0.155))
-    inner_mid = Vector((hx + side * 0.158, hy - 0.022, hz + 0.228))
-    inner_top = Vector((hx + side * 0.172, hy - 0.016, hz + 0.285))
+    inner_mid = Vector((hx + side * 0.160, hy - 0.022, hz + 0.232))
+    inner_top = Vector((hx + side * 0.176, hy - 0.016, hz + 0.292))
     inner = add_seamless_tube(
         f"{name}_inner",
         [
-            (inner_base, 0.052, 0.022),
-            (inner_mid, 0.042, 0.018),
+            (inner_base, 0.054, 0.022),
+            (inner_mid, 0.044, 0.018),
             (inner_top, 0.014, 0.010),
         ],
         inner_mat,
@@ -165,31 +184,32 @@ def add_head(head_loc, head_pitch_deg, mats, is_elder=False):
     hx, hy, hz = head_loc
     parts = []
 
-    # Fluffy Town smooth rounded fox head
     parts.append(add_sphere("HeadMain", (hx, hy, hz), (0.242, 0.222, 0.205), mat=mats["fur"]))
+    # Cute sculpted little fur tuft on top of forehead!
+    parts.append(add_sphere("CrownTuftA", (hx - 0.018, hy - 0.035, hz + 0.198), (0.042, 0.048, 0.065), (-18, -14, 0), mat=mats["fur"]))
+    parts.append(add_sphere("CrownTuftB", (hx + 0.024, hy - 0.020, hz + 0.194), (0.034, 0.042, 0.052), (-12, 18, 0), mat=mats["fur"]))
 
-    # Soft fluffy white cheeks integrated smoothly
+    # Layered fluffy side cheek tufts (classic Cats & Soup storybook fox fluff!)
     for s in (-1, 1):
-        parts.append(add_sphere(f"CheekTuft_{s}", (hx + s * 0.155, hy - 0.065, hz - 0.052), (0.125, 0.112, 0.088), (0, s * -10, s * 14), mat=mats["cream"]))
+        parts.append(add_sphere(f"CheekTuftMain_{s}", (hx + s * 0.162, hy - 0.062, hz - 0.048), (0.125, 0.112, 0.088), (0, s * -12, s * 16), mat=mats["cream"]))
+        parts.append(add_sphere(f"CheekTuftTip_{s}", (hx + s * 0.245, hy - 0.045, hz - 0.060), (0.062, 0.055, 0.048), (0, s * -22, s * 18), mat=mats["cream"]))
+        parts.append(add_sphere(f"CheekFurUpper_{s}", (hx + s * 0.215, hy - 0.032, hz - 0.012), (0.065, 0.055, 0.046), (0, s * -15, 0), mat=mats["fur"]))
+
     parts.append(add_sphere("LowerFace", (hx, hy - 0.088, hz - 0.058), (0.192, 0.152, 0.102), mat=mats["cream"]))
 
-    # Cute gentle fox snout
     snout_mat = mats["frost"] if is_elder else mats["cream"]
     parts.append(add_sphere("Snout", (hx, hy - 0.212, hz - 0.048), (0.092, 0.118, 0.068), (8, 0, 0), mat=snout_mat))
     parts.append(add_sphere("SnoutBridge", (hx, hy - 0.180, hz - 0.014), (0.070, 0.100, 0.050), (14, 0, 0), mat=mats["fur"]))
-
-    # Glossy cute dark button nose
     parts.append(add_sphere("Nose", (hx, hy - 0.318, hz - 0.032), (0.032, 0.026, 0.023), mat=mats["dark"]))
 
-    # Tiny cute 'w' smile dots under nose (subtle & super charming!)
+    # Cute subtle 'w' smile curve under nose
     for s in (-1, 1):
-        parts.append(add_sphere(f"Smile_{s}", (hx + s * 0.024, hy - 0.292, hz - 0.075), (0.020, 0.012, 0.009), (0, s * 18, 0), mat=mats["dark"]))
+        parts.append(add_sphere(f"SmileInner_{s}", (hx + s * 0.020, hy - 0.296, hz - 0.074), (0.022, 0.012, 0.010), (0, s * 22, 0), mat=mats["dark"]))
+        parts.append(add_sphere(f"SmileOuter_{s}", (hx + s * 0.042, hy - 0.285, hz - 0.068), (0.018, 0.010, 0.009), (0, s * -18, 0), mat=mats["dark"]))
 
-    # Glossy black dot eyes + bright sparkle highlight + FLUSH pastel pink blush ovals
     for s in (-1, 1):
         parts.append(add_sphere(f"Eye_{s}", (hx + s * 0.102, hy - 0.194, hz + 0.028), (0.031, 0.024, 0.037), (0, 0, s * -18), mat=mats["eye"]))
         parts.append(add_sphere(f"EyeSparkle_{s}", (hx + s * 0.094, hy - 0.213, hz + 0.043), (0.010, 0.008, 0.011), mat=mats["sparkle"]))
-        # Flush soft pastel blush tucked smoothly onto cheek surface
         parts.append(add_sphere(f"Blush_{s}", (hx + s * 0.156, hy - 0.152, hz - 0.032), (0.046, 0.014, 0.026), (0, 0, s * -34), mat=mats["blush"]))
         if is_elder:
             parts.append(add_sphere(f"Brow_{s}", (hx + s * 0.098, hy - 0.186, hz + 0.088), (0.042, 0.016, 0.015), (0, s * -12, s * -15), mat=mats["frost"]))
@@ -209,26 +229,25 @@ def add_head(head_loc, head_pitch_deg, mats, is_elder=False):
 
 
 def add_seamless_tail(base_loc, pose, mats):
-    """Single silky-smooth curved big fluffy fox tail with crisp creamy-white tip."""
     bx, by, bz = base_loc
     if pose == "stand":
         rings = [
             ((bx, by + 0.02, bz + 0.00), 0.055, 0.055),
-            ((bx, by + 0.11, bz + 0.01), 0.092, 0.095),
-            ((bx, by + 0.23, bz + 0.05), 0.125, 0.130),
-            ((bx, by + 0.34, bz + 0.13), 0.122, 0.128),
-            ((bx, by + 0.42, bz + 0.23), 0.092, 0.098),
-            ((bx, by + 0.46, bz + 0.32), 0.045, 0.048),
+            ((bx, by + 0.11, bz + 0.01), 0.094, 0.096),
+            ((bx, by + 0.23, bz + 0.05), 0.128, 0.132),
+            ((bx, by + 0.34, bz + 0.13), 0.124, 0.130),
+            ((bx, by + 0.42, bz + 0.23), 0.094, 0.098),
+            ((bx, by + 0.46, bz + 0.32), 0.046, 0.048),
             ((bx, by + 0.48, bz + 0.37), 0.014, 0.014),
         ]
     else:
         rings = [
             ((bx, by + 0.02, bz + 0.00), 0.055, 0.055),
-            ((bx, by + 0.12, bz + 0.02), 0.095, 0.095),
-            ((bx, by + 0.25, bz + 0.07), 0.128, 0.125),
-            ((bx, by + 0.38, bz + 0.13), 0.122, 0.120),
-            ((bx, by + 0.48, bz + 0.20), 0.090, 0.088),
-            ((bx, by + 0.55, bz + 0.26), 0.042, 0.042),
+            ((bx, by + 0.12, bz + 0.02), 0.096, 0.096),
+            ((bx, by + 0.25, bz + 0.07), 0.130, 0.126),
+            ((bx, by + 0.38, bz + 0.13), 0.124, 0.122),
+            ((bx, by + 0.48, bz + 0.20), 0.092, 0.088),
+            ((bx, by + 0.55, bz + 0.26), 0.044, 0.042),
             ((bx, by + 0.59, bz + 0.30), 0.014, 0.014),
         ]
     return add_seamless_tube("FluffyTail", rings, mats["fur"], mats["cream"], split_index=3, segs=22)
@@ -238,25 +257,26 @@ def build_fox(pose, palette, is_elder, out_path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
     mats = {
-        "fur": make_mat("Fur", palette["fur"], roughness=0.88),
-        "cream": make_mat("Cream", palette["cream"], roughness=0.90),
+        "fur": make_mat("Fur", tex_file=palette["fur_tex"], roughness=0.88),
+        "cream": make_mat("Cream", tex_file="fox_cream.png", roughness=0.90),
         "frost": make_mat("Frost", 0xFFFFFF, roughness=0.90),
         "sock": make_mat("Sock", palette["sock"], roughness=0.82),
         "blush": make_mat("Blush", 0xF7A6B2, roughness=0.92),
         "ear_inner": make_mat("EarInner", 0xFCE6D4, roughness=0.92),
         "dark": make_mat("Dark", 0x2F221C, roughness=0.45),
-        "eye": make_mat("Eye", 0x1E1613, roughness=0.15),
+        "eye": make_mat("Eye", 0x1E1613, roughness=0.14),
         "sparkle": make_mat("Sparkle", 0xFFFFFF, roughness=0.1, emission_strength=0.65),
     }
 
     if pose == "stand":
-        # Pure-animal fox standing upright on hind paws (seamless limbs, zero humanoid shoulders)
         add_sphere("Torso", (0, 0.01, 0.35), (0.165, 0.155, 0.235), (-4, 0, 0), mat=mats["fur"])
         add_sphere("Belly", (0, -0.068, 0.34), (0.125, 0.112, 0.205), (-4, 0, 0), mat=mats["cream"])
-        add_sphere("ChestFluff", (0, -0.090, 0.488), (0.122, 0.092, 0.092), (10, 0, 0), mat=mats["cream"])
+        # Cozy layered chest ruff fluff
+        add_sphere("ChestFluff", (0, -0.095, 0.490), (0.125, 0.095, 0.095), (10, 0, 0), mat=mats["cream"])
+        for s in (-1, 1):
+            add_sphere(f"ChestRuffSide_{s}", (s * 0.088, -0.078, 0.505), (0.062, 0.062, 0.058), mat=mats["cream"])
         add_sphere("Neck", (0, -0.01, 0.555), (0.112, 0.108, 0.092), mat=mats["fur"])
 
-        # Seamless cute animal forepaws tucked gently by tummy
         for s in (-1, 1):
             add_seamless_tube(
                 f"ForePaw_{s}",
@@ -272,7 +292,6 @@ def build_fox(pose, palette, is_elder, out_path):
                 segs=16,
             )
 
-        # Seamless hind legs + cute rounded feet planted cleanly on z=0
         for s in (-1, 1):
             add_sphere(f"Haunch_{s}", (s * 0.102, 0.015, 0.215), (0.088, 0.102, 0.112), mat=mats["fur"])
             add_seamless_tube(
@@ -293,14 +312,14 @@ def build_fox(pose, palette, is_elder, out_path):
         add_head((0, -0.03, 0.715), 4, mats, is_elder=is_elder)
         add_seamless_tail((0, 0.11, 0.21), "stand", mats)
     else:
-        # Pure-animal graceful 4-legged fox with seamless legs & silky tail!
         add_sphere("Torso", (0, 0.04, 0.335), (0.148, 0.262, 0.140), (4, 0, 0), mat=mats["fur"])
         add_sphere("Chest", (0, -0.142, 0.355), (0.130, 0.142, 0.132), (-10, 0, 0), mat=mats["cream"])
-        add_sphere("ChestFluff", (0, -0.215, 0.330), (0.094, 0.092, 0.086), mat=mats["cream"])
+        add_sphere("ChestFluff", (0, -0.220, 0.330), (0.098, 0.096, 0.088), mat=mats["cream"])
+        for s in (-1, 1):
+            add_sphere(f"ChestWalkRuff_{s}", (s * 0.080, -0.195, 0.350), (0.056, 0.060, 0.054), mat=mats["cream"])
         add_sphere("Belly", (0, 0.03, 0.275), (0.110, 0.205, 0.082), mat=mats["cream"])
         add_sphere("Neck", (0, -0.182, 0.455), (0.102, 0.106, 0.112), (-22, 0, 0), mat=mats["fur"])
 
-        # Seamless tapered front legs
         for s in (-1, 1):
             add_seamless_tube(
                 f"FrontLeg_{s}",
@@ -318,7 +337,6 @@ def build_fox(pose, palette, is_elder, out_path):
             )
             add_sphere(f"FrontPawPad_{s}", (s * 0.086, -0.184, 0.022), (0.040, 0.052, 0.024), mat=mats["sock"])
 
-        # Seamless hind legs
         for s in (-1, 1):
             add_sphere(f"HindHaunch_{s}", (s * 0.092, 0.190, 0.275), (0.068, 0.096, 0.102), (-12, 0, 0), mat=mats["fur"])
             add_seamless_tube(
@@ -359,17 +377,20 @@ def build_fox(pose, palette, is_elder, out_path):
         filepath=out_path,
         export_format="GLB",
         use_selection=True,
+        export_texcoords=True,
         export_normals=True,
         export_materials="EXPORT",
+        export_image_format="JPEG",
+        export_image_quality=92,
     )
     kb = os.path.getsize(out_path) / 1024.0
-    print(f"[OK] Crafted seamless Fluffy Town fox: {out_path} ({len(fox.data.polygons)} faces, {kb:.1f} KB)")
+    print(f"[OK] Crafted rich painterly Fluffy Town fox: {out_path} ({len(fox.data.polygons)} faces, {kb:.1f} KB)")
 
 
 PALETTES = {
-    "p1": {"fur": 0xF29B59, "cream": 0xFFF7EA, "sock": 0x573B2E},
-    "p1_elder": {"fur": 0xE2AA7E, "cream": 0xFFF9F0, "sock": 0x6A4F40},
-    "p2": {"fur": 0x82B4E8, "cream": 0xF5FAFF, "sock": 0x3D5570},
+    "p1": {"fur_tex": "fox_fur_p1.png", "sock": 0x573B2E},
+    "p1_elder": {"fur_tex": "fox_fur_elder.png", "sock": 0x6A4F40},
+    "p2": {"fur_tex": "fox_fur_p2.png", "sock": 0x3D5570},
 }
 
 TARGETS = [
