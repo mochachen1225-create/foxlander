@@ -101,9 +101,9 @@ def sharpen_baked_image(img, amount=0.75):
 argv = sys.argv[sys.argv.index("--") + 1:]
 in_ply = os.path.abspath(argv[0])
 out_glb = os.path.abspath(argv[1])
-decimate_spec = float(argv[2])  # <= 1.0: ratio; > 1.0: target face count (e.g. 5000 for buildings, 6000 for foxes)
+decimate_spec = float(argv[2])  # <= 1.0: ratio; > 1.0: target face count (e.g. 15000 for buildings, 20000 for foxes)
 tex_size = int(argv[3])
-shading_mode = argv[4].lower() if len(argv) > 4 else "flat"
+shading_mode = argv[4].lower() if len(argv) > 4 else "auto"
 
 os.makedirs(os.path.dirname(out_glb), exist_ok=True)
 
@@ -165,8 +165,14 @@ lo_obj.select_set(True)
 bpy.context.view_layer.objects.active = lo_obj
 if shading_mode == "smooth":
     bpy.ops.object.shade_smooth()
-else:
+elif shading_mode == "flat":
     bpy.ops.object.shade_flat()
+else:
+    # Auto-smooth by angle: keeps flat walls crisp and curved surfaces silky smooth
+    if hasattr(bpy.ops.object, "shade_auto_smooth"):
+        bpy.ops.object.shade_auto_smooth(angle=0.610865)  # 35 degrees
+    else:
+        bpy.ops.object.shade_flat()
 
 if not lo_obj.data.uv_layers:
     lo_obj.data.uv_layers.new(name="UVMap")
@@ -200,7 +206,7 @@ lo_obj.data.materials.append(lo_mat)
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
-scene.cycles.samples = 8
+scene.cycles.samples = 16
 # Prevent AgX/Filmic tone-mapping from crushing/darkening baked albedo
 scene.view_settings.view_transform = "Standard"
 scene.view_settings.look = "None"
@@ -253,21 +259,18 @@ if mean_rgb < 0.015:
         f"Check whether input PLY ({in_ply}) contains valid non-zero vertex colors."
     )
 
-sharpen_baked_image(bake_img, amount=0.80)
+sharpen_baked_image(bake_img, amount=0.45)
 bake_img.pack()
 bpy.ops.object.select_all(action="DESELECT")
 lo_obj.select_set(True)
 bpy.context.view_layer.objects.active = lo_obj
-export_kwargs = dict(
+bpy.ops.export_scene.gltf(
     filepath=out_glb,
     export_format="GLB",
     use_selection=True,
     export_texcoords=True,
     export_normals=True,
     export_materials="EXPORT",
+    export_image_format="AUTO",
 )
-try:
-    bpy.ops.export_scene.gltf(**export_kwargs, export_image_format="JPEG", export_image_quality=92)
-except TypeError:
-    bpy.ops.export_scene.gltf(**export_kwargs)
-print(f"[OK] Blender baked & exported: {out_glb} (faces: {len(lo_obj.data.polygons)}, tex: {tex_size}px, shading: {shading_mode}, mean_rgb: {mean_rgb:.3f})")
+print(f"[OK] Blender baked & exported: {out_glb} (faces: {len(lo_obj.data.polygons)}, tex: {tex_size}px lossless PNG, shading: {shading_mode}, mean_rgb: {mean_rgb:.3f})")

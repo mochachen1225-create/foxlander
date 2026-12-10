@@ -118,6 +118,10 @@ window.Scene3D = (function () {
   }
 
   function normalizeGlbMaterials(root) {
+    const maxAniso =
+      renderer && renderer.capabilities && typeof renderer.capabilities.getMaxAnisotropy === 'function'
+        ? Math.min(16, renderer.capabilities.getMaxAnisotropy())
+        : 8;
     root.traverse((child) => {
       if (!child.isMesh) return;
       child.castShadow = true;
@@ -128,6 +132,15 @@ window.Scene3D = (function () {
         if ('metalness' in mat) mat.metalness = 0;
         if ('roughness' in mat) {
           mat.roughness = Math.max(typeof mat.roughness === 'number' ? mat.roughness : 0.9, 0.85);
+        }
+        for (const texKey of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) {
+          const tex = mat[texKey];
+          if (tex) {
+            tex.anisotropy = maxAniso;
+            tex.minFilter = THREE.LinearMipmapLinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.needsUpdate = true;
+          }
         }
         mat.needsUpdate = true;
       }
@@ -462,7 +475,7 @@ window.Scene3D = (function () {
 
     renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -482,8 +495,8 @@ window.Scene3D = (function () {
     dirLight = new THREE.DirectionalLight(0xfff4d6, 1.18);
     dirLight.position.set(18, 28, 16);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 2048;
-    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.mapSize.width = 4096;
+    dirLight.shadow.mapSize.height = 4096;
     dirLight.shadow.camera.near = 4;
     dirLight.shadow.camera.far = 120;
     const d = 34;
