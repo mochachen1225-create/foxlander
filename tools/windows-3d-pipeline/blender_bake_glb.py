@@ -71,7 +71,7 @@ def compute_image_mean_rgb(img):
 argv = sys.argv[sys.argv.index("--") + 1:]
 in_ply = os.path.abspath(argv[0])
 out_glb = os.path.abspath(argv[1])
-decimate_ratio = float(argv[2])
+decimate_spec = float(argv[2])  # <= 1.0: ratio; > 1.0: target face count (e.g. 1800 for buildings, 4500 for foxes)
 tex_size = int(argv[3])
 
 os.makedirs(os.path.dirname(out_glb), exist_ok=True)
@@ -115,10 +115,17 @@ bpy.context.collection.objects.link(lo_obj)
 bpy.ops.object.select_all(action="DESELECT")
 lo_obj.select_set(True)
 bpy.context.view_layer.objects.active = lo_obj
-if 0.01 < decimate_ratio < 0.99:
+hi_faces = max(len(lo_obj.data.polygons), 1)
+if decimate_spec > 1.0:
+    effective_ratio = min(0.98, decimate_spec / hi_faces)
+else:
+    effective_ratio = decimate_spec
+
+if 0.0002 < effective_ratio < 0.99:
     mod = lo_obj.modifiers.new("Decimate", "DECIMATE")
-    mod.ratio = decimate_ratio
+    mod.ratio = effective_ratio
     bpy.ops.object.modifier_apply(modifier=mod.name)
+print(f"[INFO] Decimated {hi_faces} -> {len(lo_obj.data.polygons)} faces (ratio={effective_ratio:.5f})")
 
 ensure_outward_normals(lo_obj)
 

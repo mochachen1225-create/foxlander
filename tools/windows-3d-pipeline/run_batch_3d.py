@@ -14,6 +14,7 @@ Usage:
 """
 
 import argparse
+import gc
 import glob
 import os
 import shutil
@@ -68,10 +69,10 @@ def main():
     parser = argparse.ArgumentParser(description="Fox Lander local TRELLIS + Blender batch 2D -> 3D (.glb) runner")
     parser.add_argument("--input", default=str(script_dir / "input_2d"), help="Input folder of 2D images")
     parser.add_argument("--models-root", default=str(repo_root / "assets" / "models"), help="Output assets/models root")
-    parser.add_argument("--building-ratio", type=float, default=0.15, help="Decimate ratio for buildings (default: 0.15)")
-    parser.add_argument("--character-ratio", type=float, default=0.30, help="Decimate ratio for foxes (default: 0.30)")
-    parser.add_argument("--building-tex", type=int, default=512, choices=[512, 1024], help="Texture size for buildings")
-    parser.add_argument("--character-tex", type=int, default=1024, choices=[512, 1024], help="Texture size for foxes")
+    parser.add_argument("--building-faces", type=int, default=1800, help="Target face count for buildings (default: 1800)")
+    parser.add_argument("--character-faces", type=int, default=4500, help="Target face count for foxes (default: 4500)")
+    parser.add_argument("--building-tex", type=int, default=512, choices=[256, 512, 1024], help="Texture size for buildings")
+    parser.add_argument("--character-tex", type=int, default=512, choices=[256, 512, 1024], help="Texture size for foxes")
     parser.add_argument("--seed", type=int, default=42, help="TRELLIS random seed (default: 42)")
     parser.add_argument("--only", default=None, help="Only process a single stem (e.g. house_clay or fox_adult_p1)")
     parser.add_argument("--force", action="store_true", help="Overwrite existing .glb files")
@@ -105,6 +106,7 @@ def main():
 
     print(f"[OK] CUDA GPU: {torch.cuda.get_device_name(0)}")
 
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")
     os.environ["ATTN_BACKEND"] = "xformers"
     os.environ["SPCONV_ALGO"] = "native"
     sys.path.insert(0, str(trellis_dir))
@@ -138,8 +140,11 @@ def main():
     buildings_out.mkdir(parents=True, exist_ok=True)
     characters_out.mkdir(parents=True, exist_ok=True)
 
-    print("Loading microsoft/TRELLIS-image-large (first run downloads weights into trellis_ckpt/) ...")
-    snapshot_download("microsoft/TRELLIS-image-large", local_dir=str(ckpt_dir))
+    if not (ckpt_dir / "pipeline.json").is_file():
+        print("Loading microsoft/TRELLIS-image-large (first run downloads weights into trellis_ckpt/) ...")
+        snapshot_download("microsoft/TRELLIS-image-large", local_dir=str(ckpt_dir))
+    else:
+        print(f"[OK] Using cached local TRELLIS weights at {ckpt_dir}")
     pipeline = TrellisImageTo3DPipeline.from_pretrained(str(ckpt_dir))
     pipeline.cuda()
     print("[OK] TRELLIS model loaded on GPU!")
@@ -204,8 +209,9 @@ def main():
         if vcolors is None:
             raise RuntimeError("No vertex colors found in mesh or gaussian output; aborting to avoid black texture.")
 
+        # Keep TRELLIS native Z-up coordinates so Blender (Z-up) imports upright
+        # and Blender's glTF exporter performs the single Z-up -> Y-up conversion.
         tm = trimesh.Trimesh(vertices=verts, faces=faces, vertex_colors=vcolors, process=False)
-        tm.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
         tm.export(out_ply)
 
     done, skipped, failed = 0, 0, []
@@ -215,7 +221,7 @@ def main():
         stem = Path(src).stem
         is_character = stem.lower().startswith("fox_")
         out_dir = characters_out if is_character else buildings_out
-        decimate_ratio = args.character_ratio if is_character else args.building_ratio
+        target_faces = args.character_faces if is_character else args.building_faces
         tex_size = args.character_tex if is_character else args.building_tex
         out_glb = str(out_dir / f"{stem}.glb")
 
@@ -230,8 +236,11 @@ def main():
             raw_ply = str(raw_ply_dir / f"{stem}_raw.ply")
 
             img = clean_to_white_bg(src, clean_path, max_size=1024)
-            outputs = pipeline.run(img, seed=args.seed, formats=["mesh", "gaussian"])
+            with torch.inference_mode():
+                outputs = pipeline.run(img, seed=args.seed, formats=["mesh", "gaussian"])
             export_raw_vertex_color_ply(outputs["mesh"][0], outputs["gaussian"][0], raw_ply)
+            del outputs
+            gc.collect()
             torch.cuda.empty_cache()
 
             cmd = [
@@ -242,7 +251,7 @@ def main():
                 "--",
                 raw_ply,
                 out_glb,
-                str(decimate_ratio),
+                str(target_faces),
                 str(tex_size),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)

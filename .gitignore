@@ -4,6 +4,7 @@ Thumbs.db
 
 # Windows / local 3D pipeline heavy caches & environments (never push to GitHub)
 tools/windows-3d-pipeline/.venv/
+tools/windows-3d-pipeline/.uv-cache/
 tools/windows-3d-pipeline/TRELLIS/
 tools/windows-3d-pipeline/trellis_ckpt/
 tools/windows-3d-pipeline/work_tmp/
