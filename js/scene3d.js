@@ -46,10 +46,12 @@ window.Scene3D = (function () {
     'assets/models/buildings/house.glb',
     'assets/models/buildings/house_clay.glb',
     'assets/models/buildings/warehouse.glb',
-    'assets/models/characters/fox_adult_p1.glb'
+    'assets/models/characters/fox_adult_p1.glb',
+    'assets/models/characters/fox_adult_p1_walk.glb'
   ];
   const BUILDING_MODEL_FILL_RATIO = 0.85; // 建築佔格寬度比例（82%~88%，留出微幅邊距）
-  const FOX_GLB_TARGET_HEIGHT = 0.78;     // 高瘦成年狐狸（scale=1.0）場景目標高度
+  const FOX_GLB_TARGET_HEIGHT = 0.78;     // 直立純動物成年狐狸（scale=1.0）場景目標高度
+  const FOX_WALK_GLB_TARGET_HEIGHT = 0.56;// 四足純動物成年狐狸場景目標高度（與直立款比例一致）
   let lastGhostTint = null;
 
   // 手繪線條繪本風：柔和深棕墨線輪廓（延遲建立並共用單一材質以維持低 Draw-Call 與高流暢度）
@@ -251,6 +253,19 @@ window.Scene3D = (function () {
     return list;
   }
 
+  function getFoxWalkModelCandidates(fox) {
+    const team = getFoxTeamKey(fox);
+    const stage = (fox && fox.stage) || 'adult';
+    const list = [];
+    const pushUnique = (u) => {
+      if (!list.includes(u)) list.push(u);
+    };
+    pushUnique(`assets/models/characters/fox_${stage}_${team}_walk.glb`);
+    pushUnique(`assets/models/characters/fox_adult_${team}_walk.glb`);
+    pushUnique('assets/models/characters/fox_adult_p1_walk.glb');
+    return list;
+  }
+
   function buildNormalizedBuildingGlb(templateScene, type, level, extra) {
     const wrapper = new THREE.Group();
     const clone = templateScene.clone(true);
@@ -293,7 +308,7 @@ window.Scene3D = (function () {
     return wrapper;
   }
 
-  function buildNormalizedFoxGlb(templateScene, animations) {
+  function buildNormalizedFoxGlb(templateScene, animations, targetHeight) {
     const wrapper = new THREE.Group();
     const clone = cloneGlbWithSkeleton(templateScene);
     clone.updateMatrixWorld(true);
@@ -301,7 +316,8 @@ window.Scene3D = (function () {
     const rawSize = new THREE.Vector3();
     rawBox.getSize(rawSize);
 
-    const uniformScale = rawSize.y > 1e-4 ? FOX_GLB_TARGET_HEIGHT / rawSize.y : 1;
+    const desiredH = targetHeight || FOX_GLB_TARGET_HEIGHT;
+    const uniformScale = rawSize.y > 1e-4 ? desiredH / rawSize.y : 1;
     clone.scale.multiplyScalar(uniformScale);
 
     clone.updateMatrixWorld(true);
@@ -2183,14 +2199,58 @@ window.Scene3D = (function () {
     animCtrl.currentName = targetKey;
   }
 
+  function createGlbActionProps() {
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8f5d38, roughness: 0.88, flatShading: true });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.85, flatShading: true });
+    const zzzMat = new THREE.MeshStandardMaterial({ color: 0xf7fbff, emissive: 0x9ec5fe, emissiveIntensity: 0.55, roughness: 0.6 });
+
+    const holder = new THREE.Group();
+    holder.name = 'glbProps';
+
+    const axeProp = new THREE.Group();
+    axeProp.position.set(0.14, 0.36, 0.14);
+    const axeHandle = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.28, 0.026), woodMat);
+    axeHandle.position.set(0, 0.1, 0.06);
+    axeHandle.rotation.x = Math.PI * 0.25;
+    const axeHead = addInkOutline(new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.095, 0.12), stoneMat));
+    axeHead.position.set(0, 0.2, 0.14);
+    axeProp.add(axeHandle, axeHead);
+    axeProp.visible = false;
+    holder.add(axeProp);
+
+    const ladleProp = new THREE.Group();
+    ladleProp.position.set(0.12, 0.34, 0.16);
+    const ladleStick = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.3, 0.024), woodMat);
+    ladleStick.position.set(0, 0.06, 0.1);
+    ladleStick.rotation.x = Math.PI * 0.38;
+    const ladleCup = new THREE.Mesh(new THREE.SphereGeometry(0.046, 6, 5), woodMat);
+    ladleCup.scale.set(1, 0.6, 1.2);
+    ladleCup.position.set(0, 0.1, 0.24);
+    ladleProp.add(ladleStick, ladleCup);
+    ladleProp.visible = false;
+    holder.add(ladleProp);
+
+    const zzzGroup = new THREE.Group();
+    for (let i = 0; i < 3; i++) {
+      const zDot = new THREE.Mesh(new THREE.BoxGeometry(0.042 + i * 0.015, 0.042 + i * 0.015, 0.02), zzzMat);
+      zDot.position.set(0.08 + i * 0.055, 0.38 + i * 0.1, 0.02);
+      zzzGroup.add(zDot);
+    }
+    zzzGroup.visible = false;
+    holder.add(zzzGroup);
+
+    return { holder, axeProp, ladleProp, zzzGroup };
+  }
+
   function applyFoxGlbToGroup(grp, fox) {
     const visualRoot = grp.getObjectByName('foxVisualRoot');
     if (!visualRoot) return;
     const candidates = getFoxModelCandidates(fox);
+    const walkCandidates = getFoxWalkModelCandidates(fox);
     const expectedStage = fox.stage;
     const expectedTeam = getFoxTeamKey(fox);
 
-    const mountGlb = (templateScene, loadedUrl) => {
+    const mountStandGlb = (templateScene, loadedUrl) => {
       if (!templateScene) return;
       if (foxMeshes.get(fox.id) !== grp) return;
       if (grp.userData.stage !== expectedStage || getFoxTeamKey(grp.userData) !== expectedTeam) return;
@@ -2198,23 +2258,43 @@ window.Scene3D = (function () {
 
       while (visualRoot.children.length) visualRoot.remove(visualRoot.children[0]);
       const anims = getCachedGlbAnimations(loadedUrl);
-      const glbModel = buildNormalizedFoxGlb(templateScene, anims);
-      glbModel.traverse((c) => {
+      const standGlb = buildNormalizedFoxGlb(templateScene, anims, FOX_GLB_TARGET_HEIGHT);
+      standGlb.traverse((c) => {
         if (c.isMesh) c.userData = { kind: 'fox', foxId: fox.id };
       });
-      visualRoot.add(glbModel);
+      visualRoot.add(standGlb);
+
+      const props = createGlbActionProps();
+      visualRoot.add(props.holder);
+
       grp.userData.glbUrl = loadedUrl;
+      grp.userData.standGlb = standGlb;
+      grp.userData.walkGlb = null;
+      grp.userData.glbProps = props;
       grp.userData.procParts = null;
-      grp.userData.animCtrl = glbModel.userData.animCtrl || null;
+      grp.userData.animCtrl = standGlb.userData.animCtrl || null;
       grp.userData.badgeBaseY = FOX_GLB_TARGET_HEIGHT + 0.16;
 
       const carryBox = grp.getObjectByName('carryBox');
-      if (carryBox) carryBox.position.set(0, FOX_GLB_TARGET_HEIGHT * 0.62, 0.18);
+      if (carryBox) carryBox.position.set(0, FOX_GLB_TARGET_HEIGHT * 0.56, 0.22);
       const sickBadge = grp.getObjectByName('sickBadge');
       if (sickBadge) sickBadge.position.y = grp.userData.badgeBaseY;
+
+      // 同步載入四足行走款純動物狐狸（walk_quadruped / lie_down / sleep 自動無縫切換）
+      requestFirstAvailableGlb(walkCandidates, (walkScene, walkUrl) => {
+        if (!walkScene || foxMeshes.get(fox.id) !== grp || grp.userData.glbUrl !== loadedUrl) return;
+        const walkAnims = getCachedGlbAnimations(walkUrl);
+        const walkGlb = buildNormalizedFoxGlb(walkScene, walkAnims, FOX_WALK_GLB_TARGET_HEIGHT);
+        walkGlb.traverse((c) => {
+          if (c.isMesh) c.userData = { kind: 'fox', foxId: fox.id };
+        });
+        walkGlb.visible = false;
+        visualRoot.add(walkGlb);
+        grp.userData.walkGlb = walkGlb;
+      });
     };
 
-    requestFirstAvailableGlb(candidates, mountGlb);
+    requestFirstAvailableGlb(candidates, mountStandGlb);
   }
 
   function createFoxMesh(fox) {
@@ -2451,10 +2531,78 @@ window.Scene3D = (function () {
         mesh.rotation.z = 0;
         playFoxGlbAction(mesh.userData.animCtrl, action);
       } else if (mesh.userData.procParts) {
-        // 高瘦手繪線條多關節程式狐狸：完整播放 7 大動作
+        // 純動物多關節程式狐狸：完整播放 7 大動作
         mesh.rotation.x = 0;
         mesh.rotation.z = 0;
         animateProceduralFox(mesh.userData.procParts, action, fox.id, !!fox.isMoving);
+      } else if (mesh.userData.standGlb) {
+        // 雙姿態純動物 3D .glb 狐狸：待命／工作用後腳站立款，行走／趴下／睡覺自動切換四足真狐狸！
+        const standGlb = mesh.userData.standGlb;
+        const walkGlb = mesh.userData.walkGlb;
+        const props = mesh.userData.glbProps;
+        const t = clockTime;
+        const phase = t * 12 + fox.id * 1.7;
+        const useWalk = (action === 'walk_quadruped' || action === 'lie_down' || action === 'sleep') && !!walkGlb;
+        standGlb.visible = !useWalk;
+        if (walkGlb) walkGlb.visible = useWalk;
+
+        const activeModel = useWalk ? walkGlb : standGlb;
+        activeModel.position.set(0, 0, 0);
+        activeModel.rotation.set(0, 0, 0);
+        activeModel.scale.set(1, 1, 1);
+        mesh.rotation.x = 0;
+        mesh.rotation.z = 0;
+
+        if (props) {
+          props.axeProp.visible = action === 'chop';
+          props.ladleProp.visible = action === 'cook';
+          props.zzzGroup.visible = action === 'sleep';
+        }
+
+        if (action === 'walk_quadruped') {
+          activeModel.position.y = Math.abs(Math.sin(phase)) * 0.07;
+          activeModel.rotation.x = Math.sin(phase) * 0.11;
+          activeModel.rotation.z = Math.cos(phase * 0.5) * 0.05;
+        } else if (action === 'lie_down') {
+          activeModel.position.y = -0.09;
+          activeModel.scale.set(1.04, 0.78 + Math.sin(t * 2.4 + fox.id) * 0.02, 1.04);
+        } else if (action === 'sleep') {
+          activeModel.position.y = -0.11;
+          activeModel.rotation.z = 0.36;
+          activeModel.scale.set(1.05, 0.76 + Math.sin(t * 2.1 + fox.id) * 0.03, 1.05);
+          if (props) {
+            props.zzzGroup.children.forEach((z, idx) => {
+              const cycle = (t * 0.75 + idx * 0.33 + fox.id * 0.2) % 1;
+              z.position.y = 0.28 + cycle * 0.34;
+              z.position.x = 0.08 + Math.sin(cycle * Math.PI * 2) * 0.04 + idx * 0.03;
+              z.scale.setScalar(0.65 + cycle * 0.55);
+            });
+          }
+        } else if (action === 'chop') {
+          const swing = Math.sin(t * 9.5 + fox.id);
+          activeModel.rotation.x = 0.08 + Math.max(0, -swing) * 0.16;
+          activeModel.position.y = Math.max(0, swing) * 0.025;
+          if (props) {
+            props.axeProp.rotation.x = -0.85 + (swing + 1) * 0.95;
+          }
+        } else if (action === 'cook') {
+          const stir = t * 6.2 + fox.id;
+          activeModel.rotation.x = 0.08;
+          activeModel.rotation.z = Math.sin(stir * 0.5) * 0.05;
+          if (props) {
+            props.ladleProp.position.x = 0.12 + Math.cos(stir) * 0.05;
+            props.ladleProp.position.z = 0.16 + Math.sin(stir) * 0.05;
+            props.ladleProp.rotation.z = Math.cos(stir) * 0.28;
+          }
+        } else if (action === 'carry') {
+          const step = fox.isMoving ? Math.sin(phase) : 0;
+          activeModel.position.y = fox.isMoving ? Math.abs(step) * 0.055 : 0;
+          activeModel.rotation.z = step * 0.06;
+        } else {
+          // idle_stand：後腳直立純動物小狐狸輕微呼吸與悠閒微晃
+          activeModel.scale.set(1, 1 + Math.sin(t * 2.6 + fox.id) * 0.022, 1);
+          activeModel.rotation.y = Math.sin(t * 1.1 + fox.id * 2.1) * 0.12;
+        }
       } else {
         // 靜態未綁骨 .glb 降級微動回饋
         const isQuad = action === 'walk_quadruped';
